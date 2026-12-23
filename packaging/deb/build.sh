@@ -20,8 +20,8 @@ Maintainer: rubythecutie <228643222+rubythecutie@users.noreply.github.com>
 Installed-Size: $(du -sk "$STAGE/usr" | cut -f1)
 Section: x11
 Priority: optional
-Depends: python3 (>= 3.9), python3-gi, python3-gi-cairo, python3-cairo, python3-xlib, python3-pil, gir1.2-gtk-3.0, gir1.2-pango-1.0, gir1.2-gdkpixbuf-2.0, gir1.2-wnck-3.0, gir1.2-vte-2.91, libx11-6, libx11-xcb1, libxcb1, libxcb-present0, libxcomposite1, libxdamage1, libxfixes3, libxext6, libcairo2, librsvg2-common, dbus-user-session | dbus-x11, xdg-utils, libglib2.0-bin
-Recommends: udisks2, network-manager, bluez, wireplumber, brightnessctl, power-profiles-daemon, fonts-inter, fonts-jetbrains-mono, libnotify-bin, xdg-user-dirs, gvfs
+Depends: python3 (>= 3.9), python3-gi, python3-gi-cairo, python3-cairo, python3-xlib, python3-pil, gir1.2-gtk-3.0, gir1.2-pango-1.0, gir1.2-gdkpixbuf-2.0, gir1.2-wnck-3.0, gir1.2-vte-2.91, libx11-6, libx11-xcb1, libxcb1, libxcb-present0, libxcomposite1, libxdamage1, libxfixes3, libxext6, libcairo2, librsvg2-common, dbus-user-session | dbus-x11, xdg-utils, libglib2.0-bin, x11-xkb-utils
+Recommends: udisks2, network-manager, iw, bluez, wireplumber, brightnessctl, power-profiles-daemon, fonts-inter, fonts-noto-color-emoji, fonts-jetbrains-mono, libnotify-bin, xdg-user-dirs, gvfs
 Suggests: policykit-1-gnome | lxpolkit | mate-polkit, udisks2, pipewire-pulse | pulseaudio, gammastep
 Homepage: https://glitterde.github.io
 Description: A customisable but pretty desktop environment :3

@@ -23,7 +23,8 @@ gi.require_version("Pango", "1.0")
 gi.require_version("PangoCairo", "1.0")
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango, PangoCairo  # noqa: E402
 
-from . import appkit, codeutil as cu, config, scheme, synhl
+from .i18n import tr
+from . import accent, appkit, codeutil as cu, config, scheme, synhl
 from . import icons as ic
 from .menus import GlassConfirm, GlassMenu
 from .widgets import Ico, icon_button, label
@@ -858,10 +859,11 @@ class FolderTree(Gtk.Box):
         self.store.set_sort_column_id(1, Gtk.SortType.ASCENDING)
         head = Gtk.Box(spacing=2)
         head.set_margin_start(10); head.set_margin_end(4); head.set_margin_top(6)
-        self.title = label("No folder opened", "h1")
+        self.title = label("No folder", "h1")
         head.pack_start(self.title, True, True, 0)
         for icon, tip, cb in (("file_plus", "New file", lambda: self.new_item(False)), ("folder_line", "New folder", lambda: self.new_item(True)),
-                              ("refresh", "Refresh", self.refresh), ("collapse", "Collapse all", self.collapse_all)):
+                              ("refresh", "Refresh", self.refresh), ("collapse", "Collapse all", self.collapse_all),
+                              ("close", "Close folder (Ctrl+Shift+W)", lambda: self.app.close_folder())):
             b = icon_button(icon, 13, tip, cb, color=scheme.ink(), pad=6)
             head.pack_start(b, False, False, 0)
         self.pack_start(head, False, False, 0)
@@ -931,7 +933,7 @@ class FolderTree(Gtk.Box):
         self.root = path
         self.store.clear()
         if not path:
-            self.title.set_text("No folder opened")
+            self.title.set_text("No folder")
             return
         self.title.set_text(os.path.basename(path.rstrip("/")) or path)
         self.title.set_tooltip_text(path)
@@ -1171,6 +1173,7 @@ class SparkCode(appkit.GlassWindow):
             ("itemi", "file_plus", "New file", self.new_file, True, "Ctrl+N"),
             ("itemi", "doc", "Open file…", self.open_file_dialog, True, "Ctrl+O"),
             ("itemi", "folder_line", "Open folder…", self.open_folder_dialog, True, "Ctrl+Shift+O"),
+            ("itemi", "close", "Close folder", self.close_folder, bool(self.root), "Ctrl+Shift+W"),
             ("sep",),
             ("itemi", "save", "Save", self.save, has, "Ctrl+S"),
             ("itemi", None, "Save as…", self.save_as, has, "Ctrl+Shift+S"),
@@ -1366,7 +1369,7 @@ class SparkCode(appkit.GlassWindow):
 
     def _apply_css(self):
         fam, pt = self._font()
-        self._css.load_from_data(self.style.css(fam, pt * self.opt["zoom"]))
+        accent.load(self._css, self.style.css(fam, pt * self.opt["zoom"]))
 
     def _reload(self):
         r = super()._reload()
@@ -1385,7 +1388,7 @@ class SparkCode(appkit.GlassWindow):
     def on_scheme_change(self):
         """The default re-executes the program, which would lose unsaved text: only do that when nothing is modified."""
         if any(d.dirty for d in self.docs):
-            self.say("The colour scheme changes the next time SparkCode starts (you have unsaved changes).", 8000)
+            self.say(tr("The colour scheme changes the next time SparkCode starts (you have unsaved changes)."), 8000)
             return
         self.save_session()
         os.execv(sys.executable, [sys.executable] + sys.argv)
@@ -1536,6 +1539,30 @@ class SparkCode(appkit.GlassWindow):
         if self.stack.get_visible_child_name() == "welcome":
             self.update_status()
         self.say("Opened folder " + path.replace(os.path.expanduser("~"), "~"))
+
+    def close_folder(self, *_):
+        root = self.root
+        if not root:
+            return
+        prefix = root.rstrip("/") + "/"
+
+        def step():
+            mine = [d for d in self.docs if d.path and d.path.startswith(prefix)]
+            dirty = [d for d in mine if d.dirty]
+            if dirty:
+                self.nb.set_current_page(self.nb.page_num(dirty[0].sw))
+                self.close_doc(dirty[0], then=step)
+                return
+            for d in mine:
+                self._remove_doc(d)
+            self.root = None
+            self.tree.set_root(None)
+            self._files_cache = None
+            self._fill_recent()
+            self.update_status()
+            self.save_session()
+            self.say("Closed folder " + root.replace(os.path.expanduser("~"), "~"))
+        step()
 
     def open_file(self, path, line=None, col=1, focus=True):
         path = os.path.abspath(path)
@@ -2267,7 +2294,7 @@ class SparkCode(appkit.GlassWindow):
             self.zoom(0); return True
         if kv in (Gdk.KEY_Tab, Gdk.KEY_ISO_Left_Tab):
             self.next_tab(shift or kv == Gdk.KEY_ISO_Left_Tab); return True
-        table = {(Gdk.KEY_s, False): self.save, (Gdk.KEY_s, True): self.save_as, (Gdk.KEY_o, False): self.open_file_dialog,
+        table = {(Gdk.KEY_w, True): self.close_folder, (Gdk.KEY_s, False): self.save, (Gdk.KEY_s, True): self.save_as, (Gdk.KEY_o, False): self.open_file_dialog,
                  (Gdk.KEY_o, True): self.open_folder_dialog, (Gdk.KEY_n, False): self.new_file, (Gdk.KEY_w, False): self.close_tab,
                  (Gdk.KEY_f, False): self.find_open, (Gdk.KEY_h, False): self.replace_open, (Gdk.KEY_g, False): self.goto_line,
                  (Gdk.KEY_p, False): self.quick_open, (Gdk.KEY_b, False): self.toggle_sidebar, (Gdk.KEY_grave, False): self.open_terminal}

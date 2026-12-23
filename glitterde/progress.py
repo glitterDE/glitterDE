@@ -8,6 +8,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
+from .i18n import tr
 from . import appkit
 from .scheme import ink
 
@@ -242,7 +243,7 @@ class ProgressWindow(appkit.GlassWindow):
             self._drop(job)
             return
         job.cancel()
-        row["what"].set_text("Cancelling...")
+        row["what"].set_text(tr("Cancelling..."))
         row["cancel"].set_sensitive(False)
 
     def finish(self, job):

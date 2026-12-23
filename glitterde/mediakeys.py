@@ -1,4 +1,7 @@
 """Hardware media keys handler (XF86Audio*, XF86MonBrightness*)."""
+import json
+import os
+import re
 import shutil
 import subprocess
 import sys
@@ -7,6 +10,36 @@ STEP = 5                                     # percent per key press
 
 MPRIS = "org.mpris.MediaPlayer2"
 PLAYER_CALLS = {"play-pause": "PlayPause", "play": "Play", "pause": "Pause", "stop": "Stop", "next": "Next", "prev": "Previous"}
+
+
+def osd_path():
+    return os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "glitterde-osd-%d.json" % os.getuid())
+
+
+def _out(argv):
+    try:
+        return subprocess.run(argv, capture_output=True, text=True, timeout=3, env=dict(os.environ, LC_ALL="C")).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def volume_state():
+    if shutil.which("wpctl"):
+        out = _out(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"])
+        m = re.search(r"Volume:\s*([0-9.]+)", out)
+        return (float(m.group(1)), "MUTED" in out) if m else None
+    m = re.search(r"(\d+)%", _out(["pactl", "get-sink-volume", "@DEFAULT_SINK@"]))
+    return (int(m.group(1)) / 100.0, "yes" in _out(["pactl", "get-sink-mute", "@DEFAULT_SINK@"])) if m else None
+
+
+def publish(kind, value, muted=False):
+    tmp = "%s.%d" % (osd_path(), os.getpid())
+    try:
+        with open(tmp, "w") as fh:
+            json.dump({"kind": kind, "value": value, "muted": muted}, fh)
+        os.replace(tmp, osd_path())
+    except OSError:
+        pass
 
 
 def _run(argv):
@@ -48,6 +81,9 @@ def brightness(action):
     light = Light()
     dev = ["-d", light.name] if getattr(light, "name", None) else []
     _run(["brightnessctl", *dev, "set", "%d%%+" % STEP if action == "bright-up" else "%d%%-" % STEP])
+    m = re.search(r",(\d+)%,", _out(["brightnessctl", *dev, "-m"]))
+    if m:
+        publish("brightness", int(m.group(1)) / 100.0)
 
 
 def player(action):
@@ -86,6 +122,9 @@ def main(argv=None):
     a = argv[0]
     if a in ("vol-up", "vol-down", "mute", "mic-mute"):
         volume(a)
+        state = volume_state() if a != "mic-mute" else None
+        if state:
+            publish("volume", *state)
     elif a in ("bright-up", "bright-down"):
         brightness(a)
     elif a in PLAYER_CALLS:

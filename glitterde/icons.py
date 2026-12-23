@@ -287,6 +287,26 @@ def _shield(c):
     c.curve_to(6.6, 17.2, 4.5, 11.5, 4.5, 5.4); c.close_path(); c.stroke()
     c.move_to(8.8, 11.8); c.line_to(11.2, 14.2); c.line_to(15.4, 9.4); c.stroke()
 
+def _center(c):
+    rrect(c, 3.5, 4.5, 17, 15, 3); c.stroke(); rrect(c, 8.5, 9, 7, 6, 1.5); c.fill()
+
+def _keyboard(c):
+    rrect(c, 2.5, 6, 19, 12, 2.6); c.stroke()
+    for x in (6.5, 10, 14, 17.5):
+        circle(c, x, 10, 0.9); c.fill()
+    _poly(c, [(8, 14.5), (16, 14.5)]); c.stroke()
+
+def _widgets(c):
+    for x, y in ((4, 4), (13.5, 4), (4, 13.5)):
+        rrect(c, x, y, 6.5, 6.5, 1.6); c.stroke()
+    circle(c, 16.75, 16.75, 3.4); c.stroke()
+
+def _panel_top(c):
+    rrect(c, 3.5, 5, 17, 14, 3); c.stroke(); _poly(c, [(3.5, 9.5), (20.5, 9.5)]); c.stroke()
+
+def _dock(c):
+    rrect(c, 3.5, 5, 17, 14, 3); c.stroke(); _poly(c, [(8, 15.5), (16, 15.5)]); c.stroke()
+
 ICONS = {k[1:]: v for k, v in list(globals().items()) if k.startswith("_") and not k.startswith("__") and callable(v)
          and k not in ("_begin", "_poly")}
 

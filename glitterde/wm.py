@@ -4,6 +4,7 @@ Frames are painted from the same blurred wallpaper the shell uses (pseudo-transp
 rounded with the X Shape extension. EWMH is implemented far enough for libwnck (dock,
 workspace pills) and for GTK/Qt applications to behave.
 """
+import json
 import os
 import select
 import subprocess
@@ -19,7 +20,7 @@ from Xlib.ext import shape
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import GdkPixbuf, GLib  # noqa: E402
 
-from . import config, gfx, scheme
+from . import config, gfx, scheme, keyboard
 from . import icons as ic
 from . import settings_model as prefs
 from .tokens import active as active_theme
@@ -42,7 +43,7 @@ LAYOUTS = {
     "kde":        dict(side="right", order=("min", "max", "close"), style="glyph",  title="center", icon=True, shape="circle"),
     "elementary": dict(side="left",  order=("close", "max"),        style="circle", title="center", icon=False),
     "ubuntu":     dict(side="left",  order=("close", "min", "max"), style="ubuntu", title="left",   icon=False),
-    "chromeos":   dict(side="right", order=("min", "max", "close"), style="glyph",  title="left",   icon=False),
+    "chromeos":   dict(side="right", order=("min", "max", "close"), style="glyph",  title="left",   icon=False),    """Every flyout's title row has one height, with or without a switch or button in it, so the space above the titles matches."""
     "minimal":    dict(side="right", order=("close",),              style="glyph",  title="left",   icon=True),
 }
 STYLE_GEOM = {"glyph": (21, 26, 13, 13), "wide": (23, 46, 23, 19), "dots": (20, 22, 9, 9), "circle": (22, 28, 12, 12), "ubuntu": (20, 28, 12, 12)}   # first cx, step, half-w, half-h
@@ -60,6 +61,7 @@ class Client:
         self.desktop = 0
         self.minimized = self.maximized = self.fullscreen = False
         self.saved = None                    # geometry before maximising (x, y, w, h)
+        self.pos_key = None
         self.fs_saved = None                 # geometry + decoration before fullscreen (x, y, w, h, decorated): kept apart from `saved`
         self.is_desktop = False
         self.decorated = True
@@ -108,6 +110,7 @@ class WM:
         self.focus_c = None
         self.drag = None
         self.cascade = 0
+        self.positions = self._load_positions()
         self.shape_evt = getattr(self.d.extension_event, "ShapeNotify", None)
         self.ndesk = prefs.get("workspaces.count")
         self.by_handle = {}
@@ -122,7 +125,7 @@ class WM:
             "_NET_WM_WINDOW_TYPE_DIALOG _NET_WM_WINDOW_TYPE_UTILITY _NET_WM_WINDOW_TYPE_SPLASH _NET_WM_WINDOW_TYPE_MENU "
             "_NET_WM_WINDOW_TYPE_TOOLTIP _NET_WM_WINDOW_TYPE_NOTIFICATION _NET_WM_WINDOW_TYPE_POPUP_MENU "
             "_NET_WM_WINDOW_TYPE_DROPDOWN_MENU _NET_WM_WINDOW_TYPE_COMBO _NET_WM_WINDOW_TYPE_DND _NET_WM_WINDOW_TYPE_TOOLBAR "
-            "_NET_WM_STATE_SKIP_TASKBAR _GLITTER_LAUNCHER _GLITTER_MONITORS _NET_MOVERESIZE_WINDOW _NET_WM_MOVERESIZE \n            _GLITTER_BLUR _GLITTER_SHADOW _GLITTER_RADIUS _GLITTER_BODY_Y _GLITTER_OPAQUE _GLITTER_BLUR_H _GLITTER_RIM _GLITTER_CLIP _GLITTER_FIT WM_WINDOW_ROLE _MOTIF_WM_HINTS _GTK_FRAME_EXTENTS _NET_WM_STATE_ABOVE _NET_WM_ICON _GLITTER_WINMENU _GLITTER_DOCKAPP").split()}
+            "_NET_WM_STATE_SKIP_TASKBAR _GLITTER_LAUNCHER _GLITTER_MONITORS _NET_MOVERESIZE_WINDOW _NET_WM_MOVERESIZE \n            _GLITTER_BLUR _GLITTER_SHADOW _GLITTER_RADIUS _GLITTER_BODY_Y _GLITTER_OPAQUE _GLITTER_BLUR_H _GLITTER_RIM _GLITTER_CLIP _GLITTER_FIT WM_WINDOW_ROLE _MOTIF_WM_HINTS _GTK_FRAME_EXTENTS _NET_WM_STATE_ABOVE _NET_WM_ICON _GLITTER_WINMENU _GLITTER_CENTRE _GLITTER_DOCKAPP").split()}
         A = self.A
         self.unframed_types = {A[k] for k in A if k.startswith("_NET_WM_WINDOW_TYPE_") and k.split("TYPE_")[1] in
                                ("DOCK", "SPLASH", "MENU", "TOOLTIP", "NOTIFICATION", "POPUP_MENU", "DROPDOWN_MENU",
@@ -145,6 +148,7 @@ class WM:
         self._detect_comp()
         self._cursors()
         self._ewmh_init()
+        keyboard.apply()
         self._grab_keys()
         self._settings_mtime = self._mtime()
         self._adopt_existing()
@@ -534,7 +538,7 @@ class WM:
 
     # Super+<key> shortcuts: key name -> action tag. A bare tap of Super still opens the launcher (on RELEASE, so Super+D is not
     # preceded by a launcher flash).
-    SUPER_KEYS = {"d": "desktop", "e": "files", "t": "terminal", "i": "settings", "q": "close", "m": "minimize", "Up": "maximize",
+    SUPER_KEYS = {"d": "desktop", "e": "files", "t": "terminal", "i": "settings", "q": "close", "m": "minimize", "Up": "maximize", "space": "layout",
                   "Down": "restore", "Tab": "cycle", "Left": "ws-prev", "Right": "ws-next", **{str(n): "dock-%d" % n for n in range(1, 10)}}
 
     def _detect_super_mask(self):
@@ -549,9 +553,9 @@ class WM:
             pass
         return X.Mod4Mask
 
-    MEDIA_KEYS = {"XF86AudioRaiseVolume": "vol-up", "XF86AudioLowerVolume": "vol-down", "XF86AudioMute": "mute", "XF86AudioMicMute": "mic-mute",
-                  "XF86AudioPlay": "play-pause", "XF86AudioPause": "pause", "XF86AudioStop": "stop", "XF86AudioNext": "next",
-                  "XF86AudioPrev": "prev", "XF86MonBrightnessUp": "bright-up", "XF86MonBrightnessDown": "bright-down"}
+    MEDIA_KEYS = {0x1008FF13: "vol-up", 0x1008FF11: "vol-down", 0x1008FF12: "mute", 0x1008FFB2: "mic-mute",
+                  0x1008FF14: "play-pause", 0x1008FF31: "pause", 0x1008FF15: "stop", 0x1008FF17: "next",
+                  0x1008FF16: "prev", 0x1008FF02: "bright-up", 0x1008FF03: "bright-down"}
 
     def _grab_keys(self):
         self.keys = {}
@@ -571,12 +575,8 @@ class WM:
                 self.keys[(kc, base)] = tag
             if tag == "launcher":
                 self.launcher_kcs.add(kc)
-        try:
-            XK.load_keysym_group("xf86")                  # python-xlib only knows the XF86* names after this
-        except Exception:
-            pass
-        for name, act in self.MEDIA_KEYS.items():         # hardware media / volume / brightness keys, with or without Caps/Num Lock
-            kc = self.d.keysym_to_keycode(XK.string_to_keysym(name))
+        for sym, act in self.MEDIA_KEYS.items():         # hardware media / volume / brightness keys, with or without Caps/Num Lock
+            kc = self.d.keysym_to_keycode(sym)
             if not kc:
                 continue
             for m in mods:
@@ -861,6 +861,71 @@ class WM:
         self.d.flush()
 
     # --------------------------------------------------------------- manage
+    @staticmethod
+    def _positions_path():
+        base = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+        return os.path.join(base, "glitterde", "windows.json")
+
+    def _load_positions(self):
+        try:
+            with open(self._positions_path(), encoding="utf-8") as f:
+                d = json.load(f)
+            return {k: (int(v[0]), int(v[1])) for k, v in d.items()}
+        except (OSError, ValueError, TypeError, IndexError, AttributeError):
+            return {}
+
+    def _position_key(self, win, types):
+        normal = self.d.intern_atom("_NET_WM_WINDOW_TYPE_NORMAL")
+        if types and normal not in types:
+            return None
+        try:
+            cls = win.get_wm_class()
+            if not cls or win.get_wm_transient_for() is not None:
+                return None
+            role = self._text(win, self.d.intern_atom("WM_WINDOW_ROLE"))
+        except (error.BadWindow, error.BadDrawable):
+            return None
+        if cls[0] in ("glitterde-popup", "glitterde-dock"):
+            return None
+        return "|".join((cls[0], cls[1], role or "")).lower()
+
+    def _remember(self, c):
+        if not c.pos_key or c.is_dock or c.is_desktop:
+            return
+        if c.fullscreen and c.fs_saved:
+            x, y = c.fs_saved[:2]
+        if c.maximized and c.saved:
+            x, y = c.saved[:2]
+        elif not c.fullscreen:
+            x, y = c.x, c.y
+        elif not c.fs_saved:
+            return
+        if self.positions.get(c.pos_key) == (x, y):
+            return
+        self.positions[c.pos_key] = (x, y)
+        path = self._positions_path()
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path + ".tmp", "w", encoding="utf-8") as f:
+                json.dump(self.positions, f)
+            os.replace(path + ".tmp", path)
+        except OSError:
+            pass
+
+    def _recall(self, c):
+        pos = self.positions.get(c.pos_key) if c.pos_key else None
+        if pos is None:
+            return None
+        x, y = pos
+        wx1, wy1, wx2, wy2 = self.area_at(x + min(c.fw, 200) // 2, y + 10)
+        x = max(wx1 - c.fw + 120, min(x, wx2 - 120))
+        y = max(self._min_y(c, wy1), min(y, wy2 - 60))
+        for _ in range(8):
+            if not any(o.pos_key == c.pos_key and self._visible(o) and abs(o.x - x) < 8 and abs(o.y - y) < 8 for o in self.clients):
+                break
+            x, y = x + 28, y + 28
+        return x, y
+
     def manage(self, win, existing=False):
         if win.id in self.by_win:
             return self.by_win[win.id]
@@ -887,6 +952,7 @@ class WM:
         c.ext = self._frame_extents(win) if c.csd else (0, 0, 0, 0)
         c.cdepth = g.depth
         c.types = types
+        c.pos_key = self._position_key(win, types)
         c.title = self._text(win, self.A["_NET_WM_NAME"], Xatom.WM_NAME)
         try:                                              # honour the client's minimum size when resizing
             nh = win.get_wm_normal_hints()
@@ -923,10 +989,14 @@ class WM:
                     c.x = max(wx1, min(wx2 - c.fw, g.x - c.bw))
                     c.y = max(self._min_y(c, wy1), min(wy2 - 60, g.y - off_y))
                 else:
-                    off = (self.cascade % 6) * 28
-                    self.cascade += 1
-                    c.x = max(ax1, ax1 + (aw - c.fw) // 2 + off - 60)
-                    c.y = max(self._min_y(c, ay1), ay1 + (ah - c.fh) // 2 + off - 30)
+                    last = self._recall(c)
+                    if last:
+                        c.x, c.y = last
+                    else:
+                        off = (self.cascade % 6) * 28
+                        self.cascade += 1
+                        c.x = max(ax1, ax1 + (aw - c.fw) // 2 + off - 60)
+                        c.y = max(self._min_y(c, ay1), ay1 + (ah - c.fh) // 2 + off - 30)
             else:
                 c.x, c.y = g.x, g.y
         fw, fh = c.fw, c.fh
@@ -990,6 +1060,7 @@ class WM:
     def unmanage(self, c, destroyed=False):
         if c not in self.clients:
             return
+        self._remember(c)
         self.clients.remove(c)
         if c in self.stack:
             self.stack.remove(c)
@@ -1124,6 +1195,21 @@ class WM:
             c.maximized = True
             self._fit_max(c)
         self._set_wm_state(c, 1)
+        self.apply_geometry(c)
+
+    def centre(self, c):
+        if c.is_desktop or c.fullscreen:
+            return
+        if c.maximized:
+            self.toggle_max(c)
+        ax1, ay1, ax2, ay2 = self.area_at(c.x + c.fw // 2, c.y + 10)
+        left = right = top = bottom = 0
+        if not c.decorated:
+            ext = self._frame_extents(c.win)
+            if ext:
+                left, right, top, bottom = ext
+        c.x = ax1 + max(0, (ax2 - ax1 - (c.fw - left - right)) // 2) - left
+        c.y = ay1 + max(0, (ay2 - ay1 - (c.fh - top - bottom)) // 2) - top
         self.apply_geometry(c)
 
     def set_fullscreen(self, c, on):
@@ -1500,7 +1586,7 @@ class WM:
         h = {X.MapRequest: self.on_map_request, X.ConfigureRequest: self.on_configure_request,
              X.UnmapNotify: self.on_unmap, X.MapNotify: self.on_map_notify, X.DestroyNotify: self.on_destroy, X.PropertyNotify: self.on_property,
              X.ClientMessage: self.on_client_message, X.ButtonPress: self.on_button, X.ButtonRelease: self.on_release,
-             X.MotionNotify: self.on_motion, X.Expose: self.on_expose, X.KeyPress: self.on_key, X.KeyRelease: self.on_key_release,
+             X.MotionNotify: self.on_motion, X.Expose: self.on_expose, X.KeyPress: self.on_key, X.KeyRelease: self.on_key_release, X.MappingNotify: self.on_mapping,
              X.LeaveNotify: self.on_leave, X.EnterNotify: self.on_enter}.get(t)
         if h:
             try:
@@ -1541,7 +1627,7 @@ class WM:
         if m & X.CWX:                            # ICCCM: honour requested position (client coords -> frame coords)
             c.x = max(-c.fw + 60, ev.x - c.off[0])
         if m & X.CWY:
-            c.y = ev.y - c.off[1] if c.is_dock else max(self._min_y(c, self.area_at(ev.x, ev.y)[1]), ev.y - c.off[1])
+            c.y = ev.y - c.off[1] if c.unframed_type else max(self._min_y(c, self.area_at(ev.x, ev.y)[1]), ev.y - c.off[1])
         self.apply_geometry(c)
         if c.cls == "glitterde-dock":
             self.update_area()
@@ -1590,6 +1676,8 @@ class WM:
             self.restore(c)
         elif ct == A["_NET_CLOSE_WINDOW"]:
             self.close(c)
+        elif ct == A["_GLITTER_CENTRE"]:
+            self.centre(c)
         elif ct == A["_NET_WM_MOVERESIZE"]:
             self._client_moveresize(c, data[0], data[1], data[2])
         elif ct == A["_NET_MOVERESIZE_WINDOW"]:
@@ -1724,9 +1812,17 @@ class WM:
         for c in vis:
             self.minimize(c)
 
+    def on_mapping(self, ev):
+        self.d.refresh_keyboard_mapping(ev)
+        if ev.request == X.MappingKeyboard:
+            self.root.ungrab_key(X.AnyKey, X.AnyModifier)
+            self._grab_keys()
+
     def _super_action(self, act):
         f = self.focus_c
-        if act == "desktop":
+        if act == "layout":
+            keyboard.cycle()
+        elif act == "desktop":
             self.toggle_show_desktop()
         elif act == "files":
             self._run_app("sparkfiles")
@@ -1964,6 +2060,7 @@ class WM:
                 self.drag["t"] = 0; self.on_motion(pend)
             self._drag_pending = None
             self.drag = None
+            self._remember(c)
             self._send_configure(c)
             self._paint(c)
             self.d.flush()

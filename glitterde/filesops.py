@@ -18,6 +18,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
+from .i18n import tr
 from . import appkit, config, services
 from .menus import GlassMenu
 from .progress import Cancelled, Job, ProgressWindow, copy_tree, delete_tree, move_file, remove_quietly, scan
@@ -105,7 +106,7 @@ class FileOps:
     def _job_done(self, job, err, done_text):
         job.finished, job.error = True, err
         self.refresh()
-        self.status.set_text("Cancelled" if job.cancelled else ("Failed: %s" % err) if err else done_text)
+        self.status.set_text(tr("Cancelled") if job.cancelled else ("Failed: %s" % err) if err else done_text)
         self._progress_window().finish(job)
         return False
 
@@ -229,8 +230,19 @@ class FileOps:
             w.connect("drag-begin", self._dnd_begin)
             w.connect("drag-data-get", self._dnd_get)
         for w, kind in ((self._sw_list, "list"), (self._sw_icons, "icons"), (self.places, "places")):
-            w.drag_dest_set(Gtk.DestDefaults.ALL, dst, Gdk.DragAction.MOVE | Gdk.DragAction.COPY)
+            w.drag_dest_set(Gtk.DestDefaults.DROP | Gtk.DestDefaults.HIGHLIGHT, dst, Gdk.DragAction.MOVE | Gdk.DragAction.COPY)
+            w.connect("drag-motion", self._dnd_motion)
             w.connect("drag-data-received", self._dnd_received, kind)
+
+    def _dnd_motion(self, w, ctx, x, y, time_):
+        """Dragging moves; holding Ctrl (or a source that cannot move) copies."""
+        if w.drag_dest_find_target(ctx, None) is None:
+            return False
+        _w, _x, _y, mask = Gdk.Screen.get_default().get_root_window().get_device_position(ctx.get_device())
+        offered = ctx.get_actions()
+        copy = mask & Gdk.ModifierType.CONTROL_MASK or not offered & Gdk.DragAction.MOVE
+        Gdk.drag_status(ctx, Gdk.DragAction.COPY if copy and offered & Gdk.DragAction.COPY else Gdk.DragAction.MOVE, time_)
+        return True
 
     def _flow_motion(self, w, ev):
         return False
@@ -318,7 +330,13 @@ class FileOps:
                 Gtk.drag_finish(ctx, False, False, time_)
                 return
         ok = bool(uris and dest is not None)
-        if ok:
+        if ok and dest.get_uri() == "trash:///":   # the Trash cannot be written to like a folder
+            for u in uris:
+                try:
+                    Gio.File.new_for_uri(u).trash(None)
+                except GLib.Error as e:
+                    self._say("Could not move to Trash: %s" % e.message)
+        elif ok:
             op = "copy" if ctx.get_selected_action() == Gdk.DragAction.COPY else "cut"
             self.transfer(op, uris, dest)
         Gtk.drag_finish(ctx, ok, False, time_)                           # the move is done here, so the source must not delete anything
@@ -696,7 +714,7 @@ class FileOps:
         if one:
             items.append(("itemi", None, "Rename…", lambda: self.rename(*sel[0]), True, "F2"))
         items.append(("itemi", None, "Duplicate", self.duplicate))
-        items.append(("sub", None, "Organise", [("item", "Move to…", lambda: self.move_to(True)), ("item", "Copy to…", lambda: self.move_to(False)),
+        items.append(("sub", None, tr("Organise"), [("item", "Move to…", lambda: self.move_to(True)), ("item", "Copy to…", lambda: self.move_to(False)),
                                                  ("item", "Create link", self.make_link)]))
         if one and is_archive(files[0].get_basename() or ""):
             items.append(("itemi", None, "Extract Here", lambda: self.extract(files[0])))

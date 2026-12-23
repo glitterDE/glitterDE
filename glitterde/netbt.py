@@ -9,6 +9,8 @@ import gi
 gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib  # noqa: E402
 
+from .i18n import tr  # noqa: E402
+
 # ============================================================== subprocess helper (locale-proof)
 
 
@@ -117,6 +119,22 @@ def airplane_mode():
 def set_airplane_mode(on):
     for k in ("wlan", "bluetooth"):
         rfkill_set(k, on)
+
+
+def parse_iw_link(text):
+    ap = re.search(r"^Connected to ([0-9a-fA-F:]{17})", text, re.M)
+    if not ap:
+        return None, None
+    found = [{"VHT": 5, "HE": 6, "EHT": 7}[m] for m in re.findall(r"\b(EHT|HE|VHT)-MCS\b", text)]
+    return ap.group(1).lower(), max(found, default=None)
+
+
+def wifi_link(dev, cb):
+    iw = shutil.which("iw") or shutil.which("iw", path="/usr/sbin:/sbin")
+    if not iw:
+        cb(None, None)
+        return
+    run([iw, "dev", dev, "link"], lambda ok, out, err: cb(*(parse_iw_link(out) if ok else (None, None))), timeout=5)
 
 
 # ============================================================== Wi-Fi / Ethernet / VPN (NetworkManager through nmcli)
@@ -256,7 +274,7 @@ class Network:
                     s = int(sig or 0)
                 except ValueError:
                     s = 0
-                if s >= ap.signal:
+                if in_use == "*" or (not ap.in_use and s >= ap.signal):
                     ap.signal, ap.security, ap.band = s, (sec if sec != "--" else ""), _band(freq)
                     m = re.match(r"(\d+)", rate or "")
                     ap.rate = int(m.group(1)) if m else 0
@@ -433,7 +451,7 @@ def bt_error_text(msg):
     if "timeout" in t or "timed out" in t or "noreply" in t.replace(" ", ""):
         return "No answer from the device"
     if "canceled" in t or "cancelled" in t:
-        return "Cancelled"
+        return tr("Cancelled")
     m = re.sub(r"^GDBus\.Error:[\w.]+:\s*", "", (msg or "").strip())
     return (m or "Something went wrong")[:90]
 

@@ -8,7 +8,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk  # noqa: E402
 
-from . import appkit, config, scheme
+from . import accent, appkit, config, scheme
 from .menus import ChoiceButton
 from .screenshot import Selector, active_window_rect, crop, grab_screen, notify
 from .widgets import Ico, label
@@ -37,7 +37,7 @@ def pictures_dir():
 class SparkShot(appkit.GlassWindow):
     def __init__(self, mode="full"):
         super().__init__("Screenshot", "sparkshot", "window_light", (520, 560))
-        p = Gtk.CssProvider(); p.load_from_data(CSS)
+        p = Gtk.CssProvider(); accent.load(p, CSS)
         Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), p, Gtk.STYLE_PROVIDER_PRIORITY_USER + 12)
         self.mode, self.delay, self.copy = mode, 0, False
         self.folder = config.load().get("screenshot", {}).get("folder") or pictures_dir()

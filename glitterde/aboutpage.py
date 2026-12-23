@@ -14,6 +14,8 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
+from .i18n import tr
+from . import accent
 from . import config, gfx
 from . import icons as ic
 from . import scheme, tokens
@@ -33,7 +35,7 @@ def _read(path, default=""):
 
 
 def version():
-    return _read(os.path.join(ROOT, "VERSION"), "0.15.1")
+    return _read(os.path.join(ROOT, "VERSION"), "0.16.0")
 
 
 def os_name():
@@ -144,7 +146,7 @@ def collect(th):
                 ("Storage", "%s  ·  %s used" % (gb(dt), gb(du)) if dt else "Unknown", "drive"),
                 ("Displays", displays(), "monitor"), ("Uptime", uptime_text(), "stopwatch")],
         desktop=[("Version", "glitterDE %s (prototype)" % version(), "sparkle"), ("Theme", th.meta.get("name", th.theme_id), "palette"),
-                 ("Colour scheme", str(mode).capitalize(), "drop"), ("Session", session_text(), "windows"),
+                 (tr("Colour scheme"), str(mode).capitalize(), "drop"), ("Session", session_text(), "windows"),
                  ("Window manager", wm_name(), "windows"),
                  ("Compositor", "glitter-comp - blur and shadows active" if compositing() else "None - pseudo-glass over the wallpaper", "brightness"),
                  ("Toolkit", "GTK %d.%d.%d  ·  Python %s" % (Gtk.get_major_version(), Gtk.get_minor_version(), Gtk.get_micro_version(), platform.python_version()), "gear"),
@@ -232,7 +234,7 @@ def build(win):
     row = Gtk.Box(spacing=10, homogeneous=True)
     row.pack_start(Tile("Memory", "%d%%" % (100 * tu / tm) if tm else "-", "%s of %s" % (gb(tu), gb(tm)), tu / tm if tm else 0, acc), True, True, 0)
     row.pack_start(Tile("Storage", "%d%%" % (100 * du / dt) if dt else "-", "%s of %s" % (gb(du), gb(dt)), du / dt if dt else 0, (0.45, 0.72, 1.0)), True, True, 0)
-    row.pack_start(Tile("Processor load", "%d%%" % (ld * 100), "%d thread%s" % (os.cpu_count() or 1, "" if (os.cpu_count() or 1) == 1 else "s"), ld, (0.98, 0.55, 0.80)), True, True, 0)
+    row.pack_start(Tile("Processor load", "%d%%" % (ld * 100), "%d thread%s" % (os.cpu_count() or 1, "" if (os.cpu_count() or 1) == 1 else "s"), ld, accent.rgb((0.98, 0.55, 0.80))), True, True, 0)
     p.pack_start(row, False, False, 0)
 
     def rows(card, items):

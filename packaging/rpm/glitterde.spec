@@ -3,7 +3,7 @@
 %global _build_id_links none
 
 Name:           glitterde
-Version:        %{?pkgversion}%{!?pkgversion:0.15.1}
+Version:        %{?pkgversion}%{!?pkgversion:0.16.0}
 Release:        1%{?dist}
 Summary:        A customisable but pretty desktop environment :3
 License:        GPL-3.0-only
@@ -32,6 +32,7 @@ Requires:       python3 >= 3.9
 Requires:       python3-gobject
 Requires:       python3-cairo
 Requires:       python3-xlib
+Requires:       setxkbmap
 Requires:       python3-pillow
 Requires:       gtk3
 Requires:       libwnck3
@@ -49,12 +50,14 @@ Requires:       libXext
 Requires:       dbus-daemon
 Requires:       xdg-utils
 Recommends:     NetworkManager
+Recommends:     iw
 Recommends:     bluez
 Recommends:     wireplumber
 Recommends:     brightnessctl
 Recommends:     power-profiles-daemon
 Recommends:     rsms-inter-fonts
 Recommends:     jetbrains-mono-fonts
+Recommends:     google-noto-color-emoji-fonts
 Recommends:     libnotify
 Recommends:     gvfs
 Suggests:       polkit-gnome
@@ -92,6 +95,7 @@ make install DESTDIR=%{buildroot} PREFIX=%{_prefix} LIBDIR=%{_prefix}/lib/glitte
 %{_bindir}/sparkcode
 %{_bindir}/sparkmonitor
 %{_datadir}/applications/glitterde-*.desktop
+%{_datadir}/applications/glitterde-mimeapps.list
 %{_datadir}/xsessions/glitterde.desktop
 %{_datadir}/icons/hicolor/*/apps/glitterde-*
 %{_datadir}/icons/glitterde
@@ -99,6 +103,33 @@ make install DESTDIR=%{buildroot} PREFIX=%{_prefix} LIBDIR=%{_prefix}/lib/glitte
 %{_datadir}/doc/glitterde
 
 %changelog
+* Wed Dec 23 2026 rubythecutie <228643222+rubythecutie@users.noreply.github.com> - 0.16.0-1
+- Reorganised Settings sidebar to be clearer
+- Added a section in the Sound page that manages microphones
+- Keyboard layouts can now be managed in Settings
+- Panel flyouts now stay the same distance from the panel all the time
+- Fixed desktop widget shadows being left behind when a card changes size
+- Support to resize list icons in SparkFiles
+- Currently playing length no longer overflows when song is on repeat
+- Added indicator to show Wi-Fi generation in panel
+- Buttons in panel now have a small gap at the top and bottom
+- Added a button to quickly center a window on the screen
+- Added ability to change glitterDE's display language
+- Main menu now has the same gap on all edges
+- Unfunctional GlitterLink widget has been hidden
+- Windows now open in their last known position
+- Added a "Close Folder" button to SparkCode
+- Media control buttons on keyboards now work
+- Selected accent colour is now used throughout glitterDE
+- Right panel content in Settings is now at a fixed width
+- Fix top padding inside all panel flyouts
+- Added a toast to show current volume on when controlled by keyboard
+- Trying to screenshot on second monitor now captures from the correct display
+- Added icon selection for workspace indicators
+- Dragging a file onto a folder now moves it
+- Stopped panel flyouts from moving down on expansion
+- Fixed Wi-Fi flyout not expanding on details selection
+- Category list in main menu now has more spacing
 * Thu Nov 5 2026 rubythecutie <228643222+rubythecutie@users.noreply.github.com> - 0.15.1-1
 - Add SparkMonitor
 * Thu Nov 5 2026 rubythecutie <228643222+rubythecutie@users.noreply.github.com> - 0.15.0-1

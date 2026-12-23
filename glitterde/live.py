@@ -5,6 +5,7 @@ import os
 import shutil
 import sys
 import threading
+import json
 import time
 
 import gi
@@ -20,11 +21,12 @@ try:
 except (ValueError, ImportError):
     Wnck = None
 
-from . import automount, config, desktopenv, gfx, netbt, netui, scheme, services
+from .i18n import tr
+from . import accent, automount, config, desktopenv, gfx, netbt, netui, scheme, services, keyboard, mediakeys
 from . import settings_model as prefs
 from . import icons as ic
 from .menus import GlassConfirm, GlassMenu
-from .widgets import popup_menu, Bar, Desktop, Ico, LevelBar, MonthGrid, Ring, Spark, compositing, icon_button, install_css, label, search_overlay
+from .widgets import popup_menu, flyout_head, Bar, Desktop, Ico, LevelBar, MonthGrid, Ring, Spark, compositing, icon_button, install_css, label, search_overlay
 
 EXTRA_CSS = b"""
 .panel-bottom { border-top: 1px solid rgba(255,255,255,0.12); }
@@ -55,6 +57,7 @@ EXTRA_CSS = b"""
 .lightpanel scrollbar slider { background-color: rgba(42,45,110,0.35); }
 entry.withicon { padding-left: 32px; }
 .panel { border-bottom: 1px solid rgba(255,255,255,0.12); }
+.panel button { min-height: 0; min-width: 0; padding-top: 0; padding-bottom: 0; margin-top: 0; margin-bottom: 0; }
 .hovcard.darkpanel label { color: #ffffff; }
 .hovcard.lightpanel label { color: #2a2d6e; }
 .hovcard.lightpanel label.hovhead, .hovcard.lightpanel label.hovsub { color: rgba(42,45,110,0.66); }
@@ -81,6 +84,9 @@ entry.withicon { padding-left: 32px; }
 .flydate { font-size: 14px; font-weight: 500; }
 .flybig { font-size: 30px; font-weight: 300; font-feature-settings: "tnum"; }
 .panelclock { font-feature-settings: "tnum"; }
+.osdbar trough { min-height: 6px; border-radius: 3px; border: none; }
+.osdbar progress { min-height: 6px; border-radius: 3px; border: none; background-image: linear-gradient(90deg, #ff8fd2, #a98bff); }
+.osdpct { font-size: 13px; font-weight: 700; font-feature-settings: "tnum"; }
 .monthtitle { font-size: 13px; font-weight: 700; }
 .flystat { background-color: rgba(255,255,255,0.09); border-radius: 12px; }
 .lightpanel .flystat { background-color: rgba(42,45,110,0.07); }
@@ -89,17 +95,18 @@ entry.withicon { padding-left: 32px; }
 .flyseg button.on label { color: #ffffff; }
 .deskicon label { text-shadow: 0 1px 3px rgba(20,10,80,0.75); font-weight: 500; }
 flowboxchild:hover { background-color: rgba(255,255,255,0.20); }
+.catrow { border-radius: 9px; margin: 2px 0; padding-top: 0; padding-bottom: 0; min-height: 0; }
 .catrow label { font-size: 12px; }
 .lightpanel .lname { font-weight: 700; font-size: 14px; }
 .l-avatar { background-color: rgba(120,130,255,0.55); border-radius: 999px; color: #ffffff; font-weight: 700; font-size: 15px; }
-.lightpanel .lsect { font-weight: 700; font-size: 13px; padding-left: 6px; }
+.lightpanel .lsect { font-weight: 700; font-size: 13px; padding-left: 0; }
 .l-sect button { border-radius: 999px; padding: 3px 14px; background-image: none; background-color: rgba(255,255,255,0.55); border: none; color: #2a2d6e; }
 .l-sect button:hover { background-color: rgba(120,130,255,0.30); }
 .l-tab { border-radius: 999px; padding: 6px 18px; background-image: none; background-color: transparent; border: none; color: #2a2d6e; }
 .l-tab:hover { background-color: rgba(120,130,255,0.18); }
 .l-tab.on { background-color: rgba(120,130,255,0.34); font-weight: 700; }
-.l-foot { padding: 6px 8px 0 8px; border-top: 1px solid rgba(42,45,110,0.14); }
-.l-head { padding: 4px 6px 8px 6px; }
+.l-foot { padding: 6px 0 0 0; border-top: 1px solid rgba(42,45,110,0.14); }
+.l-head { padding: 4px 0 8px 0; }
 .lay-launchpad entry, .lay-overview entry { border-radius: 999px; min-height: 36px; font-size: 15px; padding-left: 36px; }
 .lay-launchpad iconview.view, .lay-overview iconview.view { font-size: 13px; }
 .lay-start iconview.view { font-size: 11px; }
@@ -170,6 +177,7 @@ def round_shape(win, r):
 
 
 MAX_WORKSPACES = 8
+FLYOUT_GAP = 6
 
 
 class Popup(Gtk.Window):
@@ -277,7 +285,7 @@ class WindowHover(Popup):
         col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1); col.set_valign(Gtk.Align.CENTER)
         t = label(name, "hovtitle"); t.set_xalign(0); t.set_width_chars(16); t.set_max_width_chars(46)
         col.pack_start(t, False, False, 0)
-        sub = "Minimised" if w.is_minimized() else ""
+        sub = tr("Minimised") if w.is_minimized() else ""
         try:
             ws, act = w.get_workspace(), self.shell.wnck.get_active_workspace() if self.shell.wnck else None
             if not sub and ws is not None and act is not None and ws != act and not w.is_pinned():
@@ -333,7 +341,9 @@ class WindowHover(Popup):
         mx, my, mw, mh = self.shell.mon
         low = ay + a.height // 2 > my + mh // 2                  # anchors in the lower half of the screen (workspace pill, bottom dock) never hang below
         if (below or self.shell._dock_style != "dock") and not low:   # panel items (and a dock folded into the panel): the card hangs below
-            x, y = ax + a.width // 2 - cw // 2, ay + a.height + 6
+            x, y = ax + a.width // 2 - cw // 2, ay + a.height + FLYOUT_GAP
+            if anchor.is_ancestor(self.shell.panel):      # same height as every other panel flyout
+                y = my + self.shell._inset()[0] + FLYOUT_GAP
         elif below or self.shell._dock_style != "dock":
             x, y = ax + a.width // 2 - cw // 2, ay - ch_ - 10
         elif pos == "left":
@@ -460,7 +470,7 @@ class PanelResults(Popup):
         mx, my, mw, mh = self.shell.mon
         top, bot = self.shell._inset()
         x = max(mx + 6, min(ax + a.width // 2 - w // 2, mx + mw - w - 6))
-        y = (my + mh - bot - ph - 6) if bot else (my + top + 6)
+        y = (my + mh - bot - ph - FLYOUT_GAP) if bot else (my + top + FLYOUT_GAP)
         self.move(x, y)
 
     def render(self):
@@ -542,7 +552,7 @@ class LiveShell:
         self.demo = bool(args.demo)
         self.nested = bool(os.environ.get("GLITTERDE_NESTED"))
         install_css()
-        p = Gtk.CssProvider(); p.load_from_data(EXTRA_CSS)
+        p = Gtk.CssProvider(); accent.load(p, EXTRA_CSS)
         Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), p, Gtk.STYLE_PROVIDER_PRIORITY_USER + 10 + 1)
 
         self.win = Gtk.Window(title="glitterDE")
@@ -578,6 +588,7 @@ class LiveShell:
         self._register_widgets()
         self._build_desktop_icons()
         self._build_toast()
+        self.watch_osd()
         GLib.idle_add(lambda: (services.start_polkit_agent(), False)[1])     # so logind can ask for authorisation when it needs to
         self._init_tray()
         self._build_workspaces()
@@ -690,7 +701,24 @@ class LiveShell:
         v = str(prefs.get("launcher.button_icon") or "sparkle_logo")
         return v if v == "sparkle_logo" or v.startswith("gtk:") else "gtk:" + v
 
+    def _sync_keyboard(self):
+        have = keyboard.chosen()
+        self.kb_lbl.set_text(keyboard.short(keyboard.current()))
+        self.kb_btn.set_visible(len(have) > 1)
+
+    def _menu_keyboard(self, btn):
+        def pick(code):
+            keyboard.select(code); self._sync_keyboard()
+        items = [("head", tr("Keyboard layout"))]
+        items += [("layout", keyboard.short(c), tr(keyboard.NAMES.get(c, c)), c == keyboard.current(), lambda c=c: pick(c)) for c in keyboard.chosen()]
+        items += [("sep",), ("itemi", "keyboard", tr("Keyboard settings"), lambda: services.fire(["sparksettings", "Keyboard"]), True, "")]
+        btn.set_has_tooltip(False)
+        GLib.timeout_add(2500, lambda: (btn.set_has_tooltip(True), False)[1])
+        self._ctx_popup(btn, items, width=240)
+
     def apply_prefs(self):
+        if getattr(self, "kb_btn", None) is not None:
+            self._sync_keyboard()
         if getattr(self, "logo_btn", None) is not None:
             want = self._launcher_icon_name()
             if self.logo_btn.ico.name != want:
@@ -718,6 +746,7 @@ class LiveShell:
             if k == "bluetooth":
                 show = show and (self.bt_present or self.demo)
             self.tray_btns[k].set_visible(bool(show))
+        self._fit_panel_buttons()
         self.tick_clock()                         # also re-times the ticker when "Show seconds" changed
         self.tick_slow()
 
@@ -825,6 +854,14 @@ class LiveShell:
         bellbox = Gtk.Box(); bellbox.pack_start(self.bell, False, False, 0)
         right.pack_start(bellbox, False, False, 0)
         right.pack_start(self.bell_badge, False, False, 2)
+        self.kb_btn = Gtk.Button(); self.kb_btn.set_relief(Gtk.ReliefStyle.NONE); self.kb_btn.set_focus_on_click(False)
+        self.kb_btn.set_tooltip_text("Keyboard layout (Super+Space)")
+        self.kb_lbl = label("", "title", 0.5, ellipsize=False); self.kb_lbl.set_margin_start(7); self.kb_lbl.set_margin_end(7)
+        self.kb_lbl.set_size_request(17, -1)                  # as wide as the 17 px tray icons beside it
+        self.kb_btn.add(self.kb_lbl); self.kb_btn.set_no_show_all(True); self.kb_lbl.show()
+        self.kb_btn.connect("clicked", self._menu_keyboard)
+        right.pack_start(self.kb_btn, False, False, 0)
+        self._sync_keyboard()
         self.tray_btns = {}
         for key, ico, size, tip in (("bluetooth", "bluetooth", 16, "Bluetooth"), ("wifi", "wifi", 17, "Network"),
                                     ("volume", "volume", 17, "Audio output"), ("brightness", "brightness", 17, "Brightness")):
@@ -855,12 +892,27 @@ class LiveShell:
         self.panel.pack_end(right, False, False, 0)
         self.desk.put(self.panel, 0, 0)
         self.desk.add_glass(self.panel, "panel", 0, shadow=False, rim=False)
+        self._fit_panel_buttons()
         self._panel_menus()
         self._init_sni()
 
 
+    PANEL_BTN_GAP = 4
+
+    def _fit_panel_buttons(self, w=None):
+        w = self.panel if w is None else w
+        if isinstance(w, Gtk.Button):
+            child = w.get_child()
+            if child is not None:
+                child.set_margin_top(0); child.set_margin_bottom(0)
+            w.set_valign(Gtk.Align.CENTER)
+            w.set_size_request(-1, self.PH - 2 * self.PANEL_BTN_GAP)
+        elif isinstance(w, Gtk.Container):
+            for ch in w.get_children():
+                self._fit_panel_buttons(ch)
+
     # ---- right-click menus (dock items and panel icons)
-    def _ctx_popup(self, w, items, width=220):
+    def _ctx_popup(self, w, items, width=220, left_of=None):
         """Open a glass menu next to widget `w`: below a top panel, above a bottom panel / bottom dock."""
         self.close_flyouts()
         top = w.get_toplevel()
@@ -873,8 +925,16 @@ class LiveShell:
         mx, my, mw, mh = self.mon
         y0 = oy + pt[1]
         low = y0 > my + mh / 2
+        height = a.height
+        if w is self.panel or w.is_ancestor(self.panel):
+            y0, height = y0 - w.translate_coordinates(self.panel, 0, 0)[1], self.PH
         m = GlassMenu(items, theme=self.theme, min_width=width)
-        m.popup_at(ox + pt[0] + a.width / 2 - width / 2, y0 - 6 if low else y0 + a.height + 6, above=low)
+        x = ox + pt[0] + a.width / 2 - width / 2          # centred on the button ...
+        if left_of is not None:
+            lp = left_of.translate_coordinates(top, 0, 0)
+            if lp is not None:
+                x = ox + lp[0]
+        m.popup_at(x, y0 - FLYOUT_GAP if low else y0 + height + FLYOUT_GAP, above=low)
 
     def _focus_win(self, w):
         ts = Gtk.get_current_event_time()
@@ -907,10 +967,12 @@ class LiveShell:
                 items.append(("sep",))
             w0 = wins[0]
             allmin = all(x.is_minimized() for x in wins)
-            items.append(("itemi", "minimize", "Restore" if allmin else "Minimise",
+            items.append(("itemi", "minimize", "Restore" if allmin else tr("Minimise"),
                           (lambda: [self._focus_win(x) for x in wins]) if allmin else (lambda: [x.minimize() for x in wins])))
             maxed = w0.is_maximized()
-            items.append(("itemi", "maximize", "Unmaximise" if maxed else "Maximise", lambda: w0.unmaximize() if maxed else w0.maximize()))
+            items.append(("itemi", "maximize", tr("Unmaximise" if maxed else "Maximise"), lambda: w0.unmaximize() if maxed else w0.maximize()))
+            wc = next((x for x in wins if x.is_active()), w0)
+            items.append(("itemi", "center", tr("Centre on screen"), lambda: (self._focus_win(wc), self._centre_window(wc.get_xid()))))
         pin_app = app
         if pin_app is None and wins:                    # a running app that is not in the dock: find its launcher so it can be pinned
             try:
@@ -1041,6 +1103,7 @@ class LiveShell:
             self.sni_box.pack_start(b, False, False, 0)
             b.show_all()                                  # sni_box is no_show_all: its own show_all() does nothing, each child must be shown
         self.sni_box.set_visible(bool(items))
+        self._fit_panel_buttons()
         return False
 
     def _sni_pos(self, w, ev):
@@ -1084,10 +1147,11 @@ class LiveShell:
         from . import menus
         menus.set_popup_hook(lambda m: self.close_flyouts(keep=m))
         self.tray_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        self.tray_box.set_size_request(300, -1)
-        for m in ("top", "bottom", "start", "end"):
-            getattr(self.tray_box, "set_margin_" + m)(14)
+        self.tray_box.set_size_request(296, -1)
+        for m, px in (("top", 8), ("bottom", 16), ("start", 16), ("end", 16)):
+            getattr(self.tray_box, "set_margin_" + m)(px)
         self.tray.add(self.tray_box)
+        self.tray.connect("check-resize", lambda *_: GLib.idle_add(self._tray_shrink))
         self.tray_box.connect("size-allocate", lambda *_: GLib.idle_add(self._tray_regrow))
         self.tray.connect("focus-out-event", lambda *_: (GLib.idle_add(self._tray_focus_out), False)[1])
         self.tray.connect("key-press-event", lambda w, ev: (self.close_tray(), True)[1] if ev.keyval == Gdk.KEY_Escape else False)
@@ -1101,7 +1165,15 @@ class LiveShell:
             mx, my, mw, mh = self.mon
             th = self.tray.get_allocated_height()
             x, _y = self.tray.get_position()
-            self.tray.move(x, my + mh - bot - th - 2)
+            self.tray.move(x, my + mh - bot - th - FLYOUT_GAP)
+        return False
+
+    def _tray_shrink(self):
+        if self.tray is not None and self.tray.get_visible():
+            w, h = self.tray.get_size()
+            if h > self.tray.get_preferred_height_for_width(w)[1]:
+                self.tray.resize(w, 1)
+                GLib.idle_add(self._tray_regrow)
         return False
 
     def close_flyouts(self, keep=None):
@@ -1157,8 +1229,8 @@ class LiveShell:
         x = int(max(mx + 8, min(mx + mw - 328 - 8, pos[0] + anchor.get_allocated_width() / 2 - 164)))
         self.tray.resize(1, 1)
         top, bot = self._inset()
-        th = self.tray_box.get_preferred_height()[1] + 4
-        self.tray.move(x, my + (top + 2 if bot == 0 else mh - bot - th - 2))
+        th = self.tray_box.get_preferred_height()[1]
+        self.tray.move(x, my + (top + FLYOUT_GAP if bot == 0 else mh - bot - th - FLYOUT_GAP))
         self._tray_opened = time.time()
         self.tray.show_all()
 
@@ -1166,7 +1238,7 @@ class LiveShell:
         h = Gtk.Box(spacing=8)
         h.pack_start(Ico(icon, 16, scheme.ink(), 1.5), False, False, 0)
         h.pack_start(label(title, "big"), False, False, 0)
-        box.pack_start(h, False, False, 2)
+        flyout_head(box, h)
 
     def _tray_switch_row(self, box, text, cb):
         r = Gtk.Box(spacing=8); r.pack_start(label(text), True, True, 0)
@@ -1259,7 +1331,7 @@ class LiveShell:
         head.pack_start(label("Sound", "big"), True, True, 0)
         mute = Gtk.Button(label="Mute"); mute.get_style_context().add_class("clear"); mute.set_focus_on_click(False)
         head.pack_end(mute, False, False, 0)
-        box.pack_start(head, False, False, 2)
+        flyout_head(box, head)
         row = Gtk.Box(spacing=10)
         vol_ico = Ico("volume", 16, scheme.ink(), 1.5)
         row.pack_start(vol_ico, False, False, 0)
@@ -1392,7 +1464,7 @@ class LiveShell:
         pw["ico"].queue_draw()
         pw["pct"].set_text("%d%%" % b["percent"]); pw["state"].set_text(services.battery_text(b))
         pw["bar"].set_visible(True)
-        pw["bar"].set(b["percent"] / 100.0, (0.55, 0.95, 0.72, 1) if chg else (1.0, 0.55, 0.62, 1) if b["percent"] < 16 else (0.66, 0.55, 1.0, 1))
+        pw["bar"].set(b["percent"] / 100.0, (0.55, 0.95, 0.72, 1) if chg else (1.0, 0.55, 0.62, 1) if b["percent"] < 16 else accent.rgb((0.66, 0.55, 1.0, 1)))
         for ch in pw["stats"].get_children():
             pw["stats"].remove(ch); ch.destroy()
         facts = []
@@ -1758,7 +1830,7 @@ class LiveShell:
                  ("sep",),
                  ("sub", "grid", "Widgets",
                   [("check", title, key in self.enabled, lambda k=key: self.toggle_widget(k, k not in self.enabled))
-                   for key, title in self.WIDGET_TITLES] + [("sep",), ("item", "Reset positions", self.reset_widget_positions)]),
+                   for key, title in self.WIDGET_TITLES if key != "phone" or prefs.experimental_enabled()] + [("sep",), ("item", "Reset positions", self.reset_widget_positions)]),
                  ("check", "Show workspace selector", prefs.get("desktop.show_workspaces"), lambda: prefs.set("desktop.show_workspaces", not prefs.get("desktop.show_workspaces"))),
                  ("check", "Show desktop icons", prefs.get("desktop.show_icons"), lambda: prefs.set("desktop.show_icons", not prefs.get("desktop.show_icons"))),
                  ("item", "Reset icon positions", self.reset_icon_positions),
@@ -1837,6 +1909,7 @@ class LiveShell:
             seen[w.key] = sz
             self.relayout()
 
+    _wifi_ap = _wifi_gen = None 
     GAP_X, GAP_Y = 20, 28          # clear space between cards: blur radius 26 + drop 10 of the shadow, minus its faint tail
 
     def _resolve_widgets(self, items, top, limit, col_w):
@@ -1934,6 +2007,8 @@ class LiveShell:
         else:
             raw = d.get("widgets", {}).get("enabled", "")        # blank slate: no widgets until you add them
             self.enabled = set(x for x in str(raw).split(",") if x and x != "notifications")      # notifications moved into the panel
+        if not prefs.experimental_enabled():
+            self.enabled.discard("phone")
         self.wpos = {}
         for k, v in d.get("widget_pos", {}).items():
             try:
@@ -2035,7 +2110,26 @@ class LiveShell:
         wired = any(up and kind != "wifi" for _, kind, up, _ in links)
         wifi_up = any(up and kind == "wifi" for _, kind, up, _ in links)
         self.wifi_ico.set_icon("network" if (wired and not wifi_up) else "wifi", (1, 1, 1, 0.95 if any_up else 0.4))
-        self.wifi_ico.set_tooltip_text(("Wired network connected" if (wired and not wifi_up) else "Network connected") if any_up else "No network connection")
+        self._net_tip = ("Wired network connected" if (wired and not wifi_up) else "Network connected") if any_up else "No network connection"
+        self._show_wifi_generation(self._wifi_gen if wifi_up else None)
+        self._poll_wifi_generation(next((name for name, kind, up, _ in links if up and kind == "wifi"), None))
+
+    def _show_wifi_generation(self, gen):
+        self.wifi_ico.badge = str(gen) if gen else None
+        self.wifi_ico.set_tooltip_text(self._net_tip + (" (Wi-Fi %d)" % gen if gen else ""))
+        self.wifi_ico.queue_draw()
+
+    def _poll_wifi_generation(self, dev):
+        if dev is None:
+            self._wifi_ap, self._wifi_gen = None, None
+            return
+
+        def got(ap, gen):
+            if gen is None and ap is not None and ap == self._wifi_ap:
+                gen = self._wifi_gen
+            self._wifi_ap, self._wifi_gen = ap, gen
+            self._show_wifi_generation(gen)
+        netbt.wifi_link(dev, got)
 
     def _poll_ssid(self):
         def got(ok, out, err):
@@ -2187,6 +2281,9 @@ class LiveShell:
         if "media" not in self.enabled:
             return True
         if m.name and m.length:
+            sync = getattr(m, "sync_position", None)
+            if sync:
+                sync()
             pos = m.position_us()
             self.m_bar.set(pos / m.length)
             self.m_pos.set_text("%d:%02d" % divmod(pos // 10**6, 60)); self.m_len.set_text("%d:%02d" % divmod(m.length // 10**6, 60))
@@ -2230,7 +2327,8 @@ class LiveShell:
     def _vol_scroll(self, w, ev):
         def got(v, muted):
             if v is not None:
-                self.audio.set(v + (0.05 if ev.direction == Gdk.ScrollDirection.UP else -0.05))
+                new = max(0.0, min(1.0, v + (0.05 if ev.direction == Gdk.ScrollDirection.UP else -0.05)))
+                self.audio.set(new); self.show_osd("volume", new, muted)
         self.audio.get(got)
         return True
 
@@ -2292,12 +2390,12 @@ class LiveShell:
 
     def _tray_notifications(self, box):
         h = Gtk.Box(spacing=8)
-        h.pack_start(Ico("bell", 16, (1, 1, 1, 0.95), 1.5), False, False, 0)
+        h.pack_start(Ico("bell", 16, scheme.ink(), 1.5), False, False, 0)
         h.pack_start(label("Notifications", "big"), True, True, 0)
         if self.notifs:
             clr = Gtk.Button(label="Clear all"); clr.get_style_context().add_class("clear"); clr.connect("clicked", lambda *_: self.clear_notifs())
             h.pack_end(clr, False, False, 0)
-        box.pack_start(h, False, False, 2)
+        flyout_head(box, h)
         self._tray_switch_row(box, "Do not disturb", lambda v: self.toggle_dnd() if v != self.dnd else None).set_init(self.dnd)
         lst = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         for n in self.notifs[:30]:
@@ -2326,10 +2424,9 @@ class LiveShell:
             lst.pack_start(self._empty("Another program owns desktop notifications (e.g. your host desktop). Close it or run glitterDE in its own session to see them here."), False, False, 4)
         elif not self.notifs:
             lst.pack_start(self._empty("You're all caught up. New notifications from your apps will appear here."), False, False, 4)
-        sc = Gtk.ScrolledWindow(); sc.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        sc = netui.FitScroller(reserve=300)
         lst.show_all()
-        sc.set_min_content_height(max(40, min(380, lst.get_preferred_height()[1])))      # the popup sizes itself to the minimum: ask for the real height
-        sc.set_max_content_height(380); sc.set_propagate_natural_height(True); sc.add(lst)
+        sc.add(lst)
         box.pack_start(sc, True, True, 0)
 
     def _on_drive_event(self, kind, name, detail):
@@ -2431,12 +2528,57 @@ class LiveShell:
             pos = prefs.get("notifications.position")
             mx, my, mw, mh = self.mon
             x = mx + {"top-right": mw - 340 - 16, "top-left": 16}.get(pos, (mw - 340) // 2)
-            self.toast_wrap.move(x, my + self.top + 8)
+            self.toast_wrap.move(x, my + self.top + FLYOUT_GAP)
         self.toast_wrap.show_all(); self.relayout()
         if self.toast_src:
             GLib.source_remove(self.toast_src)
         ms = prefs.get("notifications.popup_seconds") * 1000 if timeout in (-1, 0) else max(2000, timeout)
         self.toast_src = GLib.timeout_add(ms, lambda: (self.toast_wrap.hide(), setattr(self, "toast_src", None), False)[2])
+
+    def watch_osd(self):
+        """glitterde-mediakey (a separate process) writes the new level to a runtime file; show it when it changes."""
+        self._osd, self._osd_src = None, None
+        f = Gio.File.new_for_path(mediakeys.osd_path())
+        self._osd_mon = f.monitor_file(Gio.FileMonitorFlags.WATCH_MOVES, None)
+        self._osd_mon.connect("changed", lambda *_: self._osd_read())
+
+    def _osd_read(self):
+        try:
+            with open(mediakeys.osd_path()) as fh:
+                d = json.load(fh)
+            self.show_osd(d["kind"], float(d["value"]), bool(d.get("muted")))
+        except (OSError, ValueError, KeyError):
+            pass
+
+    def show_osd(self, kind, value, muted=False):
+        if not self.use_popups:
+            return
+        if self._osd is None:
+            w = Popup(self, "dock", 18, Gdk.WindowTypeHint.NOTIFICATION)
+            w.set_accept_focus(False); w.set_focus_on_map(False)
+            row = Gtk.Box(spacing=12)
+            for m, px in (("top", 14), ("bottom", 14), ("start", 18), ("end", 18)):
+                getattr(row, "set_margin_" + m)(px)
+            w.ico = Ico("volume", 18, scheme.ink(), 1.6)
+            w.bar = Gtk.ProgressBar(); w.bar.get_style_context().add_class("osdbar"); w.bar.set_size_request(170, -1); w.bar.set_valign(Gtk.Align.CENTER)
+            w.pct = label("", "title osdpct", 1.0, ellipsize=False); w.pct.set_width_chars(5)
+            for child in (w.ico, w.bar, w.pct):
+                row.pack_start(child, False, False, 0)
+            w.add(row)
+            self._osd = w
+        w = self._osd
+        w.restyle()
+        w.ico.set_icon("volume" if kind == "volume" else "brightness", scheme.ink())
+        w.ico.set_opacity(0.4 if muted else 1.0)
+        w.bar.set_fraction(max(0.0, min(1.0, value)))
+        w.pct.set_text("Muted" if muted else "%d%%" % round(value * 100))
+        w.show_all()
+        mx, my, mw, mh = self.mon
+        size = w.get_preferred_size()[1]
+        w.move(mx + (mw - size.width) // 2, my + mh - size.height - 96)         # bottom centre, clear of the dock
+        if self._osd_src:
+            GLib.source_remove(self._osd_src)
+        self._osd_src = GLib.timeout_add(1600, lambda: (w.hide(), setattr(self, "_osd_src", None), False)[2])
 
     # ------------------------------------------------------ workspaces / dock
     def _build_workspaces(self):
@@ -2453,11 +2595,16 @@ class LiveShell:
     def refresh_ws(self):
         for ch in self.ws_box.get_children():
             self.ws_box.remove(ch)
-        self.ws_box.pack_start(Ico("sparkle_logo", 20), False, False, 6)
+        icons = self._ws_icons()
         spaces = self.wnck.get_workspaces() if self.wnck else []
         active = self.wnck.get_active_workspace() if self.wnck else None
         for i, ws in enumerate(spaces or [None]):
-            b = Gtk.Button(label=str(i + 1)); b.get_style_context().add_class("pill")
+            icon = icons[i] if i < len(icons) else ""
+            b = Gtk.Button(label=None if icon else str(i + 1)); b.get_style_context().add_class("pill")
+            if icon:
+                b.add(Ico(icon, 15, (1, 1, 1, 0.95), 1.8))
+            b.set_size_request(30, 26)
+            b.connect("button-press-event", lambda w_, e, i=i: e.button == 3 and (self._ws_menu(w_, i), True)[1])
             if ws is None or ws == active:
                 b.get_style_context().add_class("active")
             if ws is not None:
@@ -2472,7 +2619,12 @@ class LiveShell:
                               self.wnck.change_workspace_count(self.wnck.get_workspace_count() + 1), pad=7)
             add.set_sensitive(bool(self.wnck))
             self.ws_box.pack_start(add, False, False, 0)
-        for ch in self.ws_box.get_children():
+        kids = self.ws_box.get_children()
+        if kids:
+            kids[0].set_margin_start(4); kids[-1].set_margin_end(4)
+            for ch in kids:
+                ch.set_margin_top(3); ch.set_margin_bottom(3)
+        for ch in kids:
             ch.show_all()
         self.ws_box.set_visible(bool(prefs.get("desktop.show_workspaces")))
         # The glass behind the pill (and its soft shadow) is painted by the desktop, not by the pill: when the pill shrinks the old,
@@ -2481,6 +2633,32 @@ class LiveShell:
         self.desk.queue_resize()
         self.desk.queue_draw()
         self.relayout()
+
+    WS_ICONS = (("home", "Home"), ("network", "Web"), ("code", "Code"), ("terminal", "Terminal"),
+                ("folder_line", "Files"), ("doc", "Work"), ("music", "Music"), ("film", "Video"),
+                ("image", "Pictures"), ("palette", "Art"), ("cursor", "Games"), ("star", "Star"))
+
+    @staticmethod
+    def _ws_icons():
+        """Icon per workspace, by position; an empty entry shows the number."""
+        return str(prefs.get("workspaces.icons") or "").split(",")
+
+    def _ws_set_icon(self, index, name):
+        icons = self._ws_icons()
+        icons += [""] * (index + 1 - len(icons))
+        icons[index] = name
+        prefs.set("workspaces.icons", ",".join(icons).rstrip(","))
+        self.refresh_ws()
+
+    def _ws_menu(self, b, index):
+        h = getattr(self, "_hover", None)
+        if h is not None:
+            h.hide_now()
+        items = [("head", "%s %d" % (tr("Workspace"), index + 1))]
+        for n in range(0, len(self.WS_ICONS), 4):
+            items.append(("tiles", [(ico, tr(text), lambda ico=ico: self._ws_set_icon(index, ico)) for ico, text in self.WS_ICONS[n:n + 4]]))
+        items += [("sep",), ("item", tr("Show number"), lambda: self._ws_set_icon(index, ""))]
+        self._ctx_popup(b, items, width=300, left_of=self.ws_box)
 
     def _build_dock(self):
         self.dock = Gtk.Box(spacing=8)
@@ -2558,7 +2736,7 @@ class LiveShell:
 
     def _dock_item(self, app, wins, win_only=None, pinned=True):
         b = Gtk.Button(); b.set_relief(Gtk.ReliefStyle.NONE); b.set_focus_on_click(False)
-        v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1 if self._dock_style == "dock" else 0)
         if win_only is not None:
             img = self._sized_image(win_only.get_icon(), None); name = win_only.get_name()
         else:
@@ -2748,6 +2926,8 @@ class LiveShell:
             else:
                 self.dock.pack_start(self._dock_item(None, ws, win_only=ws[0], pinned=False), False, False, 0)
         self.dock.show_all()
+        if getattr(self, "panel", None) is not None:
+            self._fit_panel_buttons()
         self._dock_key = None
         self.relayout()
 
@@ -2881,7 +3061,7 @@ class LiveShell:
         self.l_entry.set_size_request(420 if e["csearch"] else -1, -1)
         self.l_vb.set_visible(not e["csearch"] and lay in ("glitter", "grid", "list"))
         self.cats.set_visible(e["cats"])
-        self.l_view.set_halign(Gtk.Align.CENTER if e["csearch"] else Gtk.Align.FILL)     # full-screen layouts: the icon block sits in the middle
+        self.l_view.set_halign(Gtk.Align.CENTER)
         self._l_sync_chrome()
 
     def _l_sync_chrome(self):
@@ -2908,20 +3088,20 @@ class LiveShell:
         lay = prefs.get("launcher.layout")
         mx, my, mw, mh = self.mon
         top, bot = self._inset()
-        avail = max(300, mh - top - bot - 16)
-        up = (lambda h: my + (top + 8 if bot == 0 else mh - bot - h - 8))      # next to the panel / dock, like the original
+        avail = max(300, mh - top - bot - 2 * FLYOUT_GAP)
+        up = (lambda h: my + (top + FLYOUT_GAP if bot == 0 else mh - bot - h - FLYOUT_GAP))      # next to the panel / dock, like the original
         lsz = prefs.get("launcher.list_icon_size")
         d = dict(head=False, sect=None, foot=None, rad=24, desc=False, csearch=False)
         if lay == "glitter" or lay not in ("grid", "launchpad", "overview", "start", "kickoff", "list"):
             cols, size, height = prefs.get("launcher.columns"), prefs.get("launcher.icon_size"), prefs.get("launcher.height")
             cats, cell = prefs.get("launcher.show_categories"), max(84, prefs.get("launcher.icon_size") + 36)
             width = (160 if cats else 0) + cols * (cell + 8) + 36
-            x = mx + {"left": 12, "center": (mw - width) // 2, "right": mw - width - 12}[prefs.get("launcher.position")]
+            x = mx + {"left": FLYOUT_GAP, "center": (mw - width) // 2, "right": mw - width - FLYOUT_GAP}[prefs.get("launcher.position")]
             d.update(lay="glitter", cols=cols, size=size, cell=cell, w=width, h=height, cats=cats, xy=(max(0, x), max(0, up(height))), horiz=False)
             return d
         if lay == "grid":                                             # full-width grid with the category list
-            size, cell, cats, w, h = 56, 104, True, mw - 24, avail
-            cols = max(3, (w - 160 - 36) // (cell + 16)); xy = (mx + 12, up(h))
+            size, cell, cats, w, h = 56, 104, True, mw - 2 * FLYOUT_GAP, avail
+            cols = max(3, (w - 160 - 36) // (cell + 16)); xy = (mx + FLYOUT_GAP, up(h))
             horiz = False
         elif lay == "launchpad":                                      # macOS Launchpad: the whole screen, big icons, one centred search pill
             size, cell, cats, h, w = 72, 132, False, avail, mw
@@ -2937,11 +3117,11 @@ class LiveShell:
             d.update(rad=18, sect=("Pinned",), foot="user")
         elif lay == "kickoff":                                        # KDE Kickoff: user header, search, described list, tab bar
             size, cell, cats, h = lsz, 360, False, min(avail, 580)
-            cols = 1; w = cell + 8 + 36; xy = (mx + 12, up(h)); horiz = True
+            cols = 1; w = cell + 8 + 36; xy = (mx + FLYOUT_GAP, up(h)); horiz = True
             d.update(rad=12, head=True, foot="tabs", desc=True)
         else:                                                         # list: one app per row
             size, cell, cats, h = lsz, 270, False, min(avail, 580)
-            cols = 1; w = cell + 8 + 36; xy = (mx + 12, up(h)); horiz = True
+            cols = 1; w = cell + 8 + 36; xy = (mx + FLYOUT_GAP, up(h)); horiz = True
         d.update(lay=lay, cols=cols, size=size, cell=cell, w=w, h=h, cats=cats, xy=(max(0, xy[0]), max(0, xy[1])), horiz=horiz)
         return d
 
@@ -2958,7 +3138,7 @@ class LiveShell:
             if e["lay"] == "glitter":
                 e["w"] = (160 if e["cats"] else 0) + cell + 16 + 36
                 mx, my, mw, mh = self.mon
-                e["xy"] = (max(0, mx + {"left": 12, "center": (mw - e["w"]) // 2, "right": mw - e["w"] - 12}[prefs.get("launcher.position")]), e["xy"][1])
+                e["xy"] = (max(0, mx + {"left": FLYOUT_GAP, "center": (mw - e["w"]) // 2, "right": mw - e["w"] - FLYOUT_GAP}[prefs.get("launcher.position")]), e["xy"][1])
         return e
 
     def _l_toggle_view(self):
@@ -3042,6 +3222,10 @@ class LiveShell:
         # 2*item_width - 40 (side-by-side items). Pick the value that gives the column width the popup was sized for.
         self._l_fit_width(e)
         self.launcher.set_size_request(width - 28, height - 28)
+        row_h = min(e["size"] + 16, (height - 96) // len(services.CATEGORIES)) if e["horiz"] else 34
+        self.cats.set_margin_top(3 if e["horiz"] else 0)
+        for r in self.cats.get_children():
+            r.set_size_request(-1, row_h)
         self._l_dim = (width, height)
         self._l_xy = e["xy"]
         self._l_chrome()
@@ -3151,7 +3335,7 @@ class LiveShell:
         if w > 1:
             pos = prefs.get("launcher.position")
             mx, my, mw, mh = self.mon
-            x = mx + {"left": 12, "center": (mw - w) // 2, "right": mw - w - 12}[pos]
+            x = mx + {"left": FLYOUT_GAP, "center": (mw - w) // 2, "right": mw - w - FLYOUT_GAP}[pos]
             if x != self._l_xy[0] and pos != "left":
                 self._l_xy = (max(0, x), self._l_xy[1])
                 self.launcher_wrap.move(*self._l_xy)
@@ -3428,7 +3612,7 @@ class LiveShell:
             self.dock.set_size_request(-1, -1)
             dw, dh = self.dock.get_preferred_width()[1], self.dock.get_preferred_height()[1]
             put(self.dock, mx + (W - dw) // 2, my + H - bot - dh - 12)
-            put(self.toast_wrap, mx + (W - 340) // 2, my + top + 8)
+            put(self.toast_wrap, mx + (W - 340) // 2, my + top + FLYOUT_GAP)
         rows = max(1, (max(H, 600) - PH - 150 - 20) // int(88 * {"small": 0.8, "medium": 1.0, "large": 1.3}[prefs.get("desktop.icon_size")]))
         if rows != self._rows:
             self.rebuild_icons()
@@ -3516,6 +3700,19 @@ class LiveShell:
             w.unminimize(ts)
         w.activate(ts)
 
+    @staticmethod
+    def _centre_window(xid):
+        """Ask glitterDE's window manager to centre a window."""
+        from Xlib import X, display, protocol
+        d = display.Display()
+        try:
+            ev = protocol.event.ClientMessage(window=d.create_resource_object("window", xid),
+                                              client_type=d.intern_atom("_GLITTER_CENTRE"), data=(32, [0] * 5))
+            d.screen().root.send_event(ev, event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask)
+            d.flush()
+        finally:
+            d.close()
+
     def show_window_menu(self):
         """The menu behind a titlebar's app icon: restore/maximise, minimise, always on top, workspaces, close.
         The WM leaves "window-xid x y" in a small file and bumps _GLITTER_WINMENU on the shell window."""
@@ -3533,9 +3730,10 @@ class LiveShell:
         ts = Gtk.get_current_event_time()
         spaces = self.wnck.get_workspaces()
         maxed = w.is_maximized()
-        items = [("itemi", "maximize", "Restore" if maxed else "Maximise", lambda: w.unmaximize() if maxed else w.maximize(),
+        items = [("itemi", "maximize", "Restore" if maxed else tr("Maximise"), lambda: w.unmaximize() if maxed else w.maximize(),
                   bool(w.get_actions() & Wnck.WindowActions.MAXIMIZE) or maxed),
-                 ("itemi", "minimize", "Minimise", lambda: w.minimize()),
+                 ("itemi", "minimize", tr("Minimise"), lambda: w.minimize()),
+                 ("itemi", "center", tr("Centre on screen"), lambda: self._centre_window(xid)),
                  ("sep",),
                  ("check", "Always on top", w.is_above(), lambda: w.unmake_above() if w.is_above() else w.make_above()),
                  ("check", "Show on all workspaces", w.is_pinned(), lambda: w.unpin() if w.is_pinned() else w.pin())]

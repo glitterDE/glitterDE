@@ -16,7 +16,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
-from . import appkit, config, gfx, tokens  # noqa: E402
+from . import accent, appkit, config, gfx, tokens  # noqa: E402
 from . import settings_model as prefs  # noqa: E402
 from .widgets import Ico  # noqa: E402
 
@@ -79,7 +79,7 @@ class Welcome(Gtk.Window):
         self.set_role("glitterde-welcome")
         self.set_app_paintable(True); self.set_decorated(False); self.fullscreen()
         self.get_style_context().add_class("wel")
-        p = Gtk.CssProvider(); p.load_from_data(CSS)
+        p = Gtk.CssProvider(); accent.load(p, CSS)
         Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), p, Gtk.STYLE_PROVIDER_PRIORITY_USER + 20)
         mx, my, mw, mh = gfx.gdk_monitors()[0]
         if mw <= 0:
@@ -200,7 +200,7 @@ class Welcome(Gtk.Window):
         for k in range(len(self.pages)):
             x = 11 + k * 22
             if k == self.i:
-                rr(cr, x - 9, 6, 18, 8, 4); cr.set_source_rgba(1, 0.6, 0.85, 1)
+                rr(cr, x - 9, 6, 18, 8, 4); cr.set_source_rgba(*accent.rgb((1, 0.6, 0.85, 1)))
             else:
                 rr(cr, x - 4, 6, 8, 8, 4); cr.set_source_rgba(1, 1, 1, 0.38 if k < self.i else 0.22)
             cr.fill()
@@ -239,7 +239,7 @@ class Welcome(Gtk.Window):
     def p_hello(self):
         b = self.page("Welcome")
         b.set_valign(Gtk.Align.CENTER)
-        logo = Ico("sparkle", 72, (1, 0.72, 0.9, 1), 1.4); logo.set_halign(Gtk.Align.CENTER); logo.set_margin_bottom(6)
+        logo = Ico("sparkle", 72, accent.rgb((1, 0.72, 0.9, 1)), 1.4); logo.set_halign(Gtk.Align.CENTER); logo.set_margin_bottom(6)
         b.pack_start(logo, False, False, 0)
         for ch in b.get_children():
             if isinstance(ch, Gtk.Label):

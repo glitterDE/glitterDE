@@ -12,16 +12,33 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango  # noqa: E402
 
-from . import aboutpage, appkit, config, desktopenv, displays, gfx, iconpicker, netpages, services, settings_model as model, themeeditor, tokens
+from .i18n import tr
+from . import aboutpage, accent, appkit, config, desktopenv, displays, gfx, iconpicker, netpages, services, settings_model as model, themeeditor, tokens, keyboard
 from . import icons as ic
-from .widgets import Ico, label, search_overlay
+from .widgets import Clamp, Ico, label, search_overlay
 from .menus import ChoiceButton
 
 from .scheme import ink
+CONTENT_MAX_WIDTH = 720
 PINK = (0.97, 0.47, 0.78, 1)
-# Pages with nothing to configure yet: hidden until About > "Show experimental settings" is on.
-EXPERIMENTAL_PAGES = set()
-ACCENTS = [("Lavender", "#9b7df0"), ("Pink", "#f777c8"), ("Sky", "#6fb4ff"), ("Mint", "#4fd1a5"), ("Peach", "#ff9e7a")]
+SIDEBAR = [("Personalise", [("Appearance", "palette", ["Theme", "Colours", "Transparency"]),
+                            ("Wallpaper", "image", ["Wallpaper"]),
+                            ("Fonts & icons", "fonts", ["Fonts", "Icons", "Cursor"])]),
+           ("Desktop", [("Desktop", "monitor", ["Desktop icons", "Widgets"]),
+                        ("Panel & dock", "panel_left", ["Panel", "Dock"]),
+                        ("Launcher", "grid", ["Launcher"]),
+                        ("Windows", "windows", ["Windows"]),
+                        ("Notifications", "bell", ["Notifications"])]),
+           ("Devices", [("Network", "wifi", ["Network"]), ("Bluetooth", "bluetooth", ["Bluetooth"]), ("Sound", "volume", ["Audio"]),
+                        ("Keyboard", "keyboard", ["Keyboard"]),
+                        ("Display", "laptop", ["Display"]), ("Power", "power", ["Power"]), ("Drives", "drive", ["Drives"])]),
+           ("System", [("Language", "fonts", ["Language"]), ("About", "settings_gear_outline", ["About"])])]
+TAB_ICONS = {"Theme": "sparkle", "Colours": "palette", "Transparency": "drop", "Desktop icons": "grid", "Widgets": "widgets",
+             "Panel": "panel_top", "Dock": "dock", "Fonts": "fonts", "Icons": "image", "Cursor": "cursor"}
+ACCENTS = [("Red", "#f4606c"), ("Coral", "#ff7a66"), ("Peach", "#ff9e7a"), ("Orange", "#f5882f"), ("Amber", "#e8a317"), ("Yellow", "#d4b61c"),
+           ("Lime", "#8cc63f"), ("Green", "#3fbf6a"), ("Mint", "#4fd1a5"), ("Teal", "#1fb5a8"), ("Cyan", "#22b8d6"), ("Sky", "#6fb4ff"),
+           ("Blue", "#4a86f7"), ("Indigo", "#6a6cf0"), ("Lavender", "#9b7df0"), ("Purple", "#a855e8"), ("Magenta", "#d94fd0"), ("Pink", "#f777c8"),
+           ("Rose", "#f25c8a"), ("Slate", "#7d8aa8")]
 
 
 # ------------------------------------------------------------ GTK/X helpers
@@ -62,7 +79,7 @@ def installed_icon_themes(cursors=False):
 
 class Settings(appkit.GlassWindow):
     def __init__(self, page=None):
-        super().__init__("Settings", "sparksettings", "window_light", (900, 600))
+        super().__init__("Settings", "sparksettings", "window_light", (920, 670))
         self.pages, self.rows, self._builders = {}, {}, {}
         root = Gtk.Box(spacing=8)
         for m in ("top", "bottom", "start", "end"):
@@ -82,59 +99,78 @@ class Settings(appkit.GlassWindow):
         side.pack_start(search_overlay(self.q, (0.165, 0.176, 0.43, 0.8)), False, False, 0); side.pack_start(sw, True, True, 0)
         root.pack_start(side, False, False, 0)
         self.stack = Gtk.Stack(); self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
-        wrap = Gtk.Box(); wrap.get_style_context().add_class("inner"); wrap.pack_start(self.stack, True, True, 0)
+        # page title and, for pages with several sections, a row of tabs: both stay put while the content scrolls
+        self.title = label("", "h1"); self.title.set_halign(Gtk.Align.START)
+        self.tabbar = Gtk.Box(spacing=6); self.tabbar.set_halign(Gtk.Align.START)
+        head = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        head.set_margin_top(16); head.set_margin_start(16); head.set_margin_end(16); head.set_margin_bottom(12)
+        head.pack_start(self.title, False, False, 0); head.pack_start(self.tabbar, False, False, 0)
+        wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL); wrap.get_style_context().add_class("inner")
+        wrap.pack_start(Clamp(head, CONTENT_MAX_WIDTH, center=True), False, False, 0); wrap.pack_start(self.stack, True, True, 0)
         root.pack_start(wrap, True, True, 0)
 
-        self._groups, self._collapsed, self._built, self._all_builders = {}, set(), set(), {}
-        # Grouped by what the person is trying to change: how it looks, what the desktop shows, how the shell and windows behave, the
-        # connections, the hardware, and the system itself.  (Page names are also used by "Settings..." menu items in the shell.)
-        tree = [("Appearance", "palette", [("Theme", self.p_theme), ("Colours", self.p_colours), ("Transparency", lambda: self.model_page("Transparency")),
-                                           ("Fonts", self.p_fonts), ("Icons", self.p_icons), ("Cursor", self.p_cursor)]),
-                ("Desktop", "monitor", [("Wallpaper", self.p_wall), ("Desktop icons", lambda: self.model_page("Desktop icons")),
-                                        ("Widgets", self.p_widgets), ("Windows", lambda: self.model_page("Windows"))]),
-                ("Shell", "panel_left", [("Panel", lambda: self.model_page("Panel")), ("Dock", self.p_dock), ("Launcher", self.p_launcher),
-                                         ("Notifications", lambda: self.model_page("Notifications"))]),
-                ("Connections", "wifi", [("Network", self.p_network), ("Bluetooth", self.p_bluetooth)]),
-                ("Hardware", "laptop", [("Display", self.p_display), ("Audio", self.p_audio), ("Power", self.p_power),
-                                        ("Drives", lambda: self.model_page("Drives"))]),
-                ("System", "settings_gear_outline", [("About", self.p_about)])]
-        for g, icn, kids in tree:
-            gr = Gtk.ListBoxRow(); gr.group = g; gr.set_selectable(False)
-            b = Gtk.Box(spacing=10); b.pack_start(Ico(icn, 14, ink(), 1.5), False, False, 2)
-            b.pack_start(label(g, "h2"), True, True, 0)
-            arrow = Ico("chev_up", 12, (0.165, 0.176, 0.43, .7), 1.8); b.pack_start(arrow, False, False, 0)
-            gr.add(b); gr.arrow = arrow
-            ev = Gtk.EventBox(); self.list.add(gr)
-            self._groups[g] = []
-            for name, builder in kids:
-                r = Gtk.ListBoxRow(); r.page = name; r.group_of = g; r.experimental = name in EXPERIMENTAL_PAGES; r.set_no_show_all(True)   # appkit.run() calls show_all(): rows keep their own visibility
-                rb = Gtk.Box(spacing=8); rb.set_margin_start(16)
-                rb.pack_start(label("•", "muted"), False, False, 0); rb.pack_start(label(name), False, False, 0)
-                rb.show_all(); r.add(rb); self.list.add(r); self.rows[name] = r; self._groups[g].append(r)
-                self._builders[name] = self._all_builders[name] = builder       # pages are built lazily on first view
-        self.list.connect("row-activated", self._activate)
+        self._built, self._all_builders = set(), {}
+        builders = {"Theme": self.p_theme, "Colours": self.p_colours, "Fonts": self.p_fonts, "Icons": self.p_icons, "Cursor": self.p_cursor,
+                    "Wallpaper": self.p_wall, "Widgets": self.p_widgets, "Dock": self.p_dock, "Launcher": self.p_launcher,
+                    "Network": self.p_network, "Bluetooth": self.p_bluetooth, "Audio": self.p_audio, "Display": self.p_display,
+                    "Power": self.p_power, "About": self.p_about, "Keyboard": self.p_keyboard}
+        self._tabs, self._owner, self._last_tab, self._sections = {}, {}, {}, []
+        for section, entries in SIDEBAR:
+            header = Gtk.ListBoxRow(); header.set_selectable(False); header.set_activatable(False); header.set_no_show_all(True)
+            header.get_style_context().add_class("sideheadrow")
+            hl = label(tr(section).upper(), "muted"); hl.get_style_context().add_class("sidehead"); hl.show(); header.add(hl)
+            self.list.add(header)
+            rows = []
+            for title, icn, tabs in entries:
+                r = Gtk.ListBoxRow(); r.page = title; r.set_no_show_all(True)    # appkit.run() calls show_all(): rows keep their own visibility
+                rb = Gtk.Box(spacing=10); rb.set_margin_start(4)
+                rb.pack_start(Ico(icn, 15, ink(), 1.6), False, False, 0); rb.pack_start(label(title), False, False, 0)
+                rb.show_all(); r.add(rb); self.list.add(r); self.rows[title] = r; rows.append(r)
+                self._tabs[title], self._last_tab[title] = tabs, tabs[0]
+                for tab in tabs:                                                   # pages are built lazily on first view
+                    self._owner[tab] = title
+                    self._builders[tab] = self._all_builders[tab] = builders.get(tab) or (lambda t=tab: self.model_page(t))
+            self._sections.append((header, rows))
         self.results = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        self.stack.add_named(self._wrap_page("Search results", self.results), "__results__")
+        self.stack.add_named(self._wrap_page(self.results), "__results__")
         self.show_all()
         self._refresh_rows()
-        want = self.rows.get(page or "Theme") or self.rows["Theme"]
-        if not want.get_visible():
-            want = self.rows["Theme"]
-        self.list.select_row(want)
+        tab = page if page in self._owner else self._tabs.get(page, ["Theme"])[0]
+        self._last_tab[self._owner[tab]] = tab
+        self.list.select_row(self.rows[self._owner[tab]])
 
-    def _wrap_page(self, title, content):
+    def _wrap_page(self, content):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         for m in ("top", "bottom", "start", "end"):
-            getattr(box, "set_margin_" + m)(16)
-        box.pack_start(label(title, "h1"), False, False, 0)
+            getattr(box, "set_margin_" + m)(16 if m != "top" else 4)
         box.pack_start(content, True, True, 0)
-        sw = Gtk.ScrolledWindow(); sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC); sw.add(box)
+        sw = Gtk.ScrolledWindow(); sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC); sw.add(Clamp(box, CONTENT_MAX_WIDTH, center=True))
         return sw
+
+    def _show_tab(self, tab):
+        title = self._owner[tab]
+        self._last_tab[title] = tab
+        self.title.set_text(tr(title))
+        for ch in self.tabbar.get_children():
+            self.tabbar.remove(ch); ch.destroy()
+        if len(self._tabs[title]) > 1:
+            for t in self._tabs[title]:
+                b = Gtk.Button(); b.get_style_context().add_class("choicebtn")
+                inside = Gtk.Box(spacing=7)
+                inside.pack_start(Ico(TAB_ICONS.get(t, "sparkle"), 14, ink(), 1.7), False, False, 0); inside.pack_start(label(tr(t)), False, False, 0)
+                b.add(inside)
+                if t == tab:
+                    b.get_style_context().add_class("current")
+                b.connect("clicked", lambda _b, t=t: self._show_tab(t))
+                self.tabbar.pack_start(b, False, False, 0)
+        self.tabbar.show_all()
+        self.tabbar.set_visible(len(self._tabs[title]) > 1)
+        self._ensure(tab)
+        self.stack.set_visible_child_name(tab)
 
     def _select(self, lb, row):
         if row is not None and hasattr(row, "page"):
-            self._ensure(row.page)
-            self.stack.set_visible_child_name(row.page)
+            self._show_tab(self._last_tab[row.page])
 
     def _reload(self):
         """settings.toml changed on disk: besides the base-class repaint, bring every visible control in line with it."""
@@ -164,20 +200,22 @@ class Settings(appkit.GlassWindow):
     def _ensure(self, name):
         b = self._builders.pop(name, None)
         if b is not None:
-            w = self._wrap_page(name, b())
+            w = self._wrap_page(b())
             w.show_all()
             self.stack.add_named(w, name)
             self._built.add(name)
 
     def _refresh_rows(self, text=""):
-        """One place decides which sidebar rows show: group collapsed? experimental page hidden? search text?"""
+        """Which sidebar rows show: all of them, or those matching the search; a section heading goes with its rows."""
         t = text.lower().strip()
-        exp = model.experimental_enabled()
-        for g, rows in self._groups.items():
+        for header, rows in self._sections:
+            shown = 0
             for r in rows:
-                vis = (exp or not r.experimental) and (bool(t) or g not in self._collapsed) and \
-                      (not t or t in r.page.lower() or t in g.lower())
-                r.set_visible(vis)
+                words = tr(" ".join([r.page] + self._tabs[r.page])).lower()
+                vis = not t or t in words or any(t in tr(st["title"]).lower() and self._owner.get(st.get("page")) == r.page
+                                                 for st in model.visible_settings())
+                r.set_visible(vis); shown += vis
+            header.set_visible(shown > 0)
 
     def apply_experimental(self):
         """The About switch changed: show/hide experimental pages and rebuild the pages that list settings (they are built lazily again)."""
@@ -192,7 +230,7 @@ class Settings(appkit.GlassWindow):
             self._built.discard(name)
             self._builders[name] = self._all_builders[name]
         if cur and cur != "About" and cur in self._builders:
-            self._ensure(cur); self.stack.set_visible_child_name(cur)
+            self._show_tab(cur)
 
     def _edit_theme(self, theme, new_copy):
         themeeditor.ThemeEditor(self, theme, lambda: self._rebuild_page("Theme"), new_copy)
@@ -218,15 +256,7 @@ class Settings(appkit.GlassWindow):
             self.stack.remove(w)
         self._built.discard(name)
         self._builders[name] = self._all_builders[name]
-        self._ensure(name)
-        self.stack.set_visible_child_name(name)
-
-    def _activate(self, lb, row):
-        if hasattr(row, "group"):                   # collapse / expand a group
-            show = row.group in self._collapsed
-            (self._collapsed.discard if show else self._collapsed.add)(row.group)
-            self._refresh_rows(self.q.get_text())
-            row.arrow.set_icon("chev_up" if show else "chev_down")
+        self._show_tab(name)
 
     def _filter(self, t):
         t = t.lower().strip()
@@ -234,10 +264,10 @@ class Settings(appkit.GlassWindow):
         if not t:
             row = self.list.get_selected_row()
             if row is not None and hasattr(row, "page"):
-                self._ensure(row.page)
-                self.stack.set_visible_child_name(row.page)
+                self._show_tab(self._last_tab[row.page])
             return
-        hits = [st for st in model.visible_settings() if t in st["title"].lower() or t in st["desc"].lower()]
+        self.title.set_text("Search results"); self.tabbar.hide()
+        hits = [st for st in model.visible_settings() if t in tr(st["title"]).lower() or t in tr(st["desc"]).lower()]
         for ch in self.results.get_children():
             self.results.remove(ch)
         if hits:
@@ -275,13 +305,14 @@ class Settings(appkit.GlassWindow):
         sid, typ = st["id"], st["type"]
         box = Gtk.Box(spacing=12)
         left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
-        left.pack_start(label(st["title"] + (("   (" + st["page"] + ")") if show_page else ""), "title"), False, False, 0)
-        d = label(st["desc"], "muted", ellipsize=False); d.set_line_wrap(True); d.set_max_width_chars(46); d.set_xalign(0)
+        left.pack_start(label(tr(st["title"] + (("   (" + st["page"] + ")") if show_page else "")), "title"), False, False, 0)
+        d = label(tr(st["desc"]), "muted", ellipsize=False); d.set_line_wrap(True); d.set_max_width_chars(46); d.set_xalign(0)
         left.pack_start(d, False, False, 0)
         box.pack_start(left, True, True, 0)
         cur = model.get(sid)
         ctl = Gtk.Box(spacing=6); ctl.set_valign(Gtk.Align.CENTER)
-        reset = Gtk.Button(); reset.set_no_show_all(True); reset.add(Ico("arrow_left", 11, ink(), 1.8)); reset.get_child().show(); reset.set_tooltip_text("Reset to default (%s)" % (st["default"],))
+        reset = Gtk.Button(); reset.set_no_show_all(True); reset.add(Ico("arrow_left", 11, ink(), 1.8)); reset.get_child().show(); shown = dict(st["choices"])[st["default"]] if sid == "general.language" else st["default"]
+        reset.set_tooltip_text("Reset to default (%s)" % (shown,))
         state = {"t": None, "loading": True}
 
         def write(v):
@@ -289,6 +320,8 @@ class Settings(appkit.GlassWindow):
                 return
             model.set(sid, v)
             reset.set_visible(v != st["default"])
+            if sid == "general.language":
+                GLib.idle_add(self.on_scheme_change)
 
         if typ == "bool":
             w = self.switch(bool(cur), write)
@@ -308,7 +341,7 @@ class Settings(appkit.GlassWindow):
         elif typ == "choice":
             w = ChoiceButton(light=True, theme=self.th)
             for val, lab in st["choices"]:
-                w.append(val, lab)
+                w.append(val, lab if sid == "general.language" else tr(lab))
             w.set_active_id(str(cur))
             w.connect("changed", lambda c: write(c.get_active_id()))
         elif typ == "font":
@@ -330,6 +363,8 @@ class Settings(appkit.GlassWindow):
             elif typ == "icon": pass
             state["loading"] = False
             reset.set_visible(False)
+            if sid == "general.language":
+                GLib.idle_add(self.on_scheme_change)
         reset.connect("clicked", do_reset)
 
         def sync():
@@ -374,10 +409,109 @@ class Settings(appkit.GlassWindow):
     def page_box(self):
         return Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
 
+    # ------------------------------------------------------------- Keyboard
+    def p_keyboard(self):
+        p = self.page_box()
+        mine = self.card(tr("Your layouts")); more = self.card(tr("Add a layout"))
+        rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        mine.inner.pack_start(rows, False, False, 0)
+        mine.inner.pack_start(self.note(tr("Switch with Super+Space or from the panel.")), False, False, 0)
+        test = Gtk.Entry(); test.set_placeholder_text(tr("Type here to try the current layout"))
+        mine.inner.pack_start(test, False, False, 0)
+        if not shutil.which("setxkbmap"):
+            mine.inner.pack_start(self.note(tr("Install setxkbmap (x11-xkb-utils) to use layouts.")), False, False, 0)
+        q = Gtk.Entry(); q.set_placeholder_text(tr("Search languages..."))
+        more.inner.pack_start(search_overlay(q, (0.165, 0.176, 0.43, 0.8)), False, False, 0)
+        full = self.note(tr("Four layouts is the most that can be active. Remove one to add another."))
+        full.set_no_show_all(True); more.inner.pack_start(full, False, False, 0)
+        grid = Gtk.FlowBox(); grid.set_selection_mode(Gtk.SelectionMode.NONE); grid.set_homogeneous(True)
+        grid.set_min_children_per_line(2); grid.set_max_children_per_line(2)
+        grid.set_row_spacing(6); grid.set_column_spacing(6)
+        more.inner.pack_start(grid, False, False, 0)
+        none = self.note(tr("No matching layouts.")); none.set_no_show_all(True)
+        more.inner.pack_start(none, False, False, 0)
+        seen = [None]
+
+        def state():
+            return (tuple(keyboard.chosen()), keyboard.current())
+
+        def save(have):
+            model.set("input.layouts", ",".join(have))
+            keyboard.apply(); fill()
+
+        def button(text, cb, tip=None):
+            b = Gtk.Button(label=text); b.get_style_context().add_class("choicebtn"); b.set_valign(Gtk.Align.CENTER)
+            if tip:
+                b.set_tooltip_text(tip)
+            b.connect("clicked", lambda *_: GLib.idle_add(lambda: (cb(), False)[1]))
+            return b
+
+        def chip(code):
+            l = label(keyboard.short(code), "kbcode", 0.5, ellipsize=False); l.set_size_request(40, -1)
+            l.set_valign(Gtk.Align.CENTER)
+            return l
+
+        def fill_mine(have, cur):
+            for ch in rows.get_children():
+                ch.destroy()
+            if not have:
+                rows.pack_start(self.note(tr("Using the system's layout. Add one below to change it.")), False, False, 0)
+            for i, code in enumerate(have):
+                r = Gtk.Box(spacing=10); r.get_style_context().add_class("kbrow")
+                if code == cur:
+                    r.get_style_context().add_class("current")
+                r.pack_start(chip(code), False, False, 0)
+                r.pack_start(label(tr(keyboard.NAMES.get(code, code)), "title"), True, True, 0)
+                if code == cur:
+                    r.pack_start(label(tr("In use"), "muted"), False, False, 6)
+                else:
+                    r.pack_start(button(tr("Use"), lambda c=code: (keyboard.select(c), fill())), False, False, 0)
+                if i:
+                    up = list(have); up[i - 1], up[i] = up[i], up[i - 1]
+                    r.pack_start(button("\u2191", lambda h=up: save(h), tr("Move up")), False, False, 0)
+                r.pack_start(button(tr("Remove"), lambda c=code: save([x for x in keyboard.chosen() if x != c])), False, False, 0)
+                rows.pack_start(r, False, False, 0)
+            rows.show_all()
+
+        def fill_more(have):
+            for ch in grid.get_children():
+                ch.destroy()
+            text = q.get_text().strip().lower()
+            found = [(c, n) for c, n in keyboard.LAYOUTS if c not in have and (not text or text in tr(n).lower() or text in c)]
+            for code, name in found:
+                b = Gtk.Button(); b.set_relief(Gtk.ReliefStyle.NONE); b.get_style_context().add_class("kbadd")
+                h = Gtk.Box(spacing=10)
+                h.pack_start(chip(code), False, False, 0); h.pack_start(label(tr(name)), True, True, 0)
+                h.pack_end(label("+", "title"), False, False, 4)
+                b.add(h); b.set_sensitive(len(have) < 4)
+                b.connect("clicked", lambda _b, c=code: GLib.idle_add(lambda: (save((keyboard.chosen() + [c])[:4]), False)[1]))
+                grid.add(b)
+            grid.show_all()
+            full.set_visible(len(have) >= 4)
+            none.set_visible(not found)
+
+        def fill():
+            seen[0] = state()
+            fill_mine(list(seen[0][0]), seen[0][1])
+            fill_more(seen[0][0])
+
+        def follow():
+            if p.get_parent() is None:
+                return False
+            if state() != seen[0]:
+                fill()
+            return True
+
+        q.connect("changed", lambda *_: fill_more(tuple(keyboard.chosen())))
+        p.pack_start(mine, False, False, 0); p.pack_start(more, False, False, 0)
+        fill()
+        GLib.idle_add(lambda: (GLib.timeout_add(1000, follow), False)[1])
+        return p
+
     # ------------------------------------------------------------- Appearance
     def p_theme(self):
         p = self.page_box()
-        sc = self.card("Colour scheme")
+        sc = self.card(tr("Colour scheme"))
         cur_pref = str(config.load().get("appearance", {}).get("color_scheme", "auto")).lower()
         row = Gtk.Box(spacing=12, homogeneous=True); group = None
         for key, name, sub, base in (("light", "Light", "Bright glass, dark text", (0.91, 0.88, 0.99)),
@@ -436,7 +570,7 @@ class Settings(appkit.GlassWindow):
         cur_theme = tokens.active()
         ce = self.card("Make it yours")
         row = Gtk.Box(spacing=8)
-        for text, cb in (("Customise this theme…", lambda b: self._edit_theme(cur_theme, False)),
+        for text, cb in ((tr("Customise this theme…"), lambda b: self._edit_theme(cur_theme, False)),
                          ("New theme from this one…", lambda b: self._edit_theme(cur_theme, True)),
                          ("Open themes folder", lambda b: (os.makedirs(themeeditor.USER_DIR, exist_ok=True), self._open_dir(themeeditor.USER_DIR)))):
             bt = Gtk.Button(label=text); bt.get_style_context().add_class("clear"); bt.connect("clicked", cb); row.pack_start(bt, False, False, 0)
@@ -449,23 +583,24 @@ class Settings(appkit.GlassWindow):
         return p
 
     def p_colours(self):
-        p = self.page_box(); c = self.card("Accent colour")
-        row = Gtk.Box(spacing=10)
-        cur = self.th.pal["accent"]["primary"]
+        p = self.page_box(); c = self.card(tr("Accent colour"))
+        grid = Gtk.Grid(row_spacing=8, column_spacing=8)
+        cur = (config.load().get("accent", {}).get("primary") or "").lower()
         group = None
-        for name, hexv in ACCENTS:
+        for n, (name, hexv) in enumerate([("Default", "")] + ACCENTS):
             b = Gtk.RadioButton.new_from_widget(group) if group else Gtk.RadioButton()
             group = group or b
             b.set_mode(False); b.get_style_context().add_class("tilebtn")
-            da = Gtk.DrawingArea(); da.set_size_request(46, 30)
-            rgb = tuple(int(hexv[i:i + 2], 16) / 255 for i in (1, 3, 5))
-            da.connect("draw", lambda w, cr, rgb=rgb, n=name: (ic.squircle(cr, 8, 0, 30, rgb + (1,), tuple(v * .8 for v in rgb) + (1,), 10),
-                                                               False)[1])
+            da = Gtk.DrawingArea(); da.set_size_request(46, 30); da.set_halign(Gtk.Align.CENTER)
+            a, z = (hexv, hexv) if hexv else ("#ff8fd2", "#a98bff")
+            a, z = (tuple(int(h[i:i + 2], 16) / 255 for i in (1, 3, 5)) for h in (a, z))
+            da.connect("draw", lambda w, cr, a=a, z=z: (ic.squircle(cr, 8, 0, 30, a + (1,), tuple(v * (.8 if a == z else 1) for v in z) + (1,), 10),
+                                                        False)[1])
             v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL); v.pack_start(da, False, False, 0); v.pack_start(label(name, "muted", 0.5), False, False, 0)
-            b.add(v); b.set_active(hexv.lower() == cur.lower())
-            b.connect("toggled", lambda w, h=hexv: w.get_active() and config.set("accent", "primary", h))
-            row.pack_start(b, False, False, 0)
-        c.inner.pack_start(row, False, False, 0)
+            b.add(v); b.set_active(hexv == cur)
+            b.connect("toggled", lambda w, h=hexv: w.get_active() and (config.set("accent", "primary", h) if h else config.remove("accent")))
+            grid.attach(b, n % 7, n // 7, 1, 1)
+        c.inner.pack_start(grid, False, False, 0)
         p.pack_start(c, False, False, 0)
         return p
 
@@ -505,7 +640,7 @@ class Settings(appkit.GlassWindow):
         cr.move_to(*pts[0])
         for q in pts[1:]:
             cr.line_to(*q)
-        cr.close_path(); cr.set_source_rgba(*(PINK if sel else (0.12, 0.12, 0.2, 1))); cr.fill_preserve()
+        cr.close_path(); cr.set_source_rgba(*(accent.rgb(PINK) if sel else (0.12, 0.12, 0.2, 1))); cr.fill_preserve()
         cr.set_source_rgba(1, 1, 1, .9); cr.set_line_width(.9); cr.stroke(); cr.restore()
         return False
 
@@ -666,48 +801,82 @@ class Settings(appkit.GlassWindow):
 
     # ---------------------------------------------------------------- Devices
     def p_audio(self):
-        p = self.page_box(); c = self.card("Output")
+        p = self.page_box()
         au = services.Audio()
         if not au.available:
-            c.inner.pack_start(self.note("No audio control found."), False, False, 0)
-        else:
-            sc = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1); sc.set_digits(0); sc.set_hexpand(True)
-            sc.set_value_pos(Gtk.PositionType.RIGHT)
-            mute = self.switch(False, lambda v: None)
-            state = {"init": True, "t": None}
-
-            def got(v, muted):
-                if v is not None:
-                    sc.set_value(v * 100)
-                state["init"] = False
-            au.get(got)
-
-            def changed(s):
-                if state["init"]:
-                    return
-                if state["t"]:
-                    GLib.source_remove(state["t"])
-                state["t"] = GLib.timeout_add(120, lambda: (au.set(s.get_value() / 100), state.update(t=None), False)[2])
-            sc.connect("value-changed", changed)
-            m = Gtk.Button(label="Mute / unmute"); m.get_style_context().add_class("clear"); m.connect("clicked", lambda *_: au.toggle_mute())
-            c.inner.pack_start(sc, False, False, 0); c.inner.pack_start(m, False, False, 0)
-            # which output the sound goes to (speakers, headphones, HDMI, Bluetooth ...)
-            dev = ChoiceButton(light=True, theme=self.th)
-            dst = {"init": True}
-
-            def listed(rows):
-                for key, name, default in rows:
-                    dev.append(key, name)
-                    if default:
-                        dev.set_active_id(key)
-                dst["init"] = False
-                if not rows:
-                    dev.lab.set_text("No output devices")
-            dev.connect("changed", lambda b: None if dst["init"] else au.set_default(b.get_active_id(), lambda: au.get(got)))
-            au.sinks(listed)
-            c.inner.pack_start(self.row("Output device", dev), False, False, 3)
-        p.pack_start(c, False, False, 0)
+            c = self.card("Sound")
+            c.inner.pack_start(self.note("No audio control found. Install pipewire (wpctl) or pulseaudio-utils (pactl)."), False, False, 0)
+            p.pack_start(c, False, False, 0)
+            return p
+        for kind, title, choose in (("sink", "Output", "Output device"), ("source", "Microphone", "Input device")):
+            p.pack_start(self._audio_card(au, kind, title, choose), False, False, 0)
         return p
+
+    def _audio_card(self, au, kind, title, choose):
+        c = self.card(title)
+        dev = ChoiceButton(light=True, theme=self.th)
+        sc = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1); sc.set_digits(0); sc.set_hexpand(True)
+        sc.set_value_pos(Gtk.PositionType.RIGHT)
+        mute = Gtk.Switch(); mute.set_valign(Gtk.Align.CENTER)
+        st = {"busy": False, "t": None, "rows": None, "poll": None}
+
+        def got(v, muted):
+            st["busy"] = True                                   # showing the system's state, not the user changing it
+            if v is not None and st["t"] is None:
+                sc.set_value(v * 100)
+            mute.set_active(muted)
+            st["busy"] = False
+
+        def listed(rows):
+            st["busy"] = True
+            if rows != st["rows"]:
+                st["rows"] = rows
+                dev.choices, dev.active = [], None
+                for key, name, _default in rows:
+                    dev.append(key, name)
+                default = next((key for key, _n, d in rows if d), None)
+                if default is not None:
+                    dev.set_active_id(default)
+                else:
+                    dev.lab.set_text("Choose a device" if rows else "None found")
+                for w in (dev, sc, mute):
+                    w.set_sensitive(bool(rows))
+            st["busy"] = False
+
+        def refresh():
+            au.devices(kind, listed)
+            au.get(got, kind)
+            return True
+
+        def volume_changed(_s):
+            if st["busy"]:
+                return
+            if st["t"]:
+                GLib.source_remove(st["t"])
+            st["t"] = GLib.timeout_add(120, lambda: (au.set(sc.get_value() / 100.0, kind), st.update(t=None), False)[2])
+
+        def picked(_b):
+            if not st["busy"]:
+                st["rows"] = None
+                au.set_default(dev.get_active_id(), refresh, kind)
+
+        def start(*_):
+            if st["poll"] is None:
+                refresh(); st["poll"] = GLib.timeout_add_seconds(2, refresh)
+
+        def stop(*_):
+            if st["poll"] is not None:
+                GLib.source_remove(st["poll"]); st["poll"] = None
+
+        sc.connect("value-changed", volume_changed)
+        mute.connect("notify::active", lambda *_: None if st["busy"] else au.set_mute(mute.get_active(), kind))
+        dev.connect("changed", picked)
+        c.connect("map", start); c.connect("unmap", stop); c.connect("destroy", stop)
+        c.inner.pack_start(self.row(choose, dev), False, False, 3)
+        vol = Gtk.Box(spacing=12); vol.pack_start(label("Volume"), False, False, 0); vol.pack_start(sc, True, True, 0)
+        c.inner.pack_start(vol, False, False, 3)
+        c.inner.pack_start(self.row("Mute", mute), False, False, 3)
+        return c
 
     def p_display(self):
         """Resolution, refresh rate, rotation, position, primary display and on/off for every connected screen (xrandr).
@@ -946,7 +1115,7 @@ class Settings(appkit.GlassWindow):
         p.connect("destroy", lambda *_: stop_timer())
 
         # ---- the rest of what "display options" means day to day
-        c2 = self.card("Colour and comfort")
+        c2 = self.card(tr("Colour and comfort"))
         tool = "gammastep" if services.have("gammastep") else ("redshift" if services.have("redshift") else None)
         if tool:
             row = Gtk.Box(spacing=8)

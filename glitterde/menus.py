@@ -5,7 +5,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GLib, GObject, Gtk  # noqa: E402
 
-from . import appkit, gfx
+from . import accent, appkit, gfx
 from .widgets import Ico, compositing, round_shape
 
 from . import scheme
@@ -13,7 +13,10 @@ from .scheme import NAVY
 MENU_CSS = b"""
 .gmenu button { padding: 6px 10px; border-radius: 9px; background: transparent; background-image: none; border: none; box-shadow: none; }
 .gmenu button:hover { background-color: rgba(255,255,255,0.20); }
+.gmenu scrolledwindow, .gmenu viewport { background: transparent; border: none; }
 .gmenu button:disabled { opacity: 0.45; }
+.gmenu button.chosen { background-color: rgba(155,125,240,0.42); }
+.gmenu label.lchip { font-size: 10px; font-weight: 700; min-width: 24px; padding: 2px 0; border-radius: 5px; background-color: rgba(127,127,190,0.35); }
 .gmenu label.gh { font-size: 10px; font-weight: 700; opacity: 0.6; padding: 6px 12px 2px 12px; }
 .gmenu label.hint { opacity: 0.6; font-size: 11px; }
 .gmenu separator { background-color: rgba(255,255,255,0.22); min-height: 1px; margin: 4px 8px; }
@@ -47,7 +50,7 @@ class GlassMenu(Gtk.Window):
         global _installed
         super().__init__()
         if not _installed:
-            p = Gtk.CssProvider(); p.load_from_data(MENU_CSS)
+            p = Gtk.CssProvider(); accent.load(p, MENU_CSS)
             Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), p, Gtk.STYLE_PROVIDER_PRIORITY_USER + 10 + 2)
             _installed = True
         self.th = appkit.theme()                           # always the current settings (a cached theme object kept the old transparency)
@@ -67,8 +70,13 @@ class GlassMenu(Gtk.Window):
             getattr(box, "set_margin_" + m)(6)
         box.set_size_request(min_width, -1)
         self._box = box
+        self._bounds = None
         self._build(items, box)
-        self.add(box)
+        self._scroll = Gtk.ScrolledWindow()
+        self._scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self._scroll.set_propagate_natural_height(True); self._scroll.set_propagate_natural_width(True)
+        self._scroll.add(box)
+        self.add(self._scroll)
         self.connect("draw", self._draw)
         if not sticky:                                     # menus close on focus loss / Escape; a confirmation dialog must not
             self.connect("focus-out-event", lambda *_: (GLib.idle_add(self.close_menu), False)[1])
@@ -123,6 +131,17 @@ class GlassMenu(Gtk.Window):
                 hint = it[5] if len(it) > 5 else None
                 b = self._row(icon, lab, hint, enabled, None, None)
                 b.connect("clicked", lambda _b, f=cb: self._choose(f)); box.pack_start(b, False, False, 0)
+            elif kind == "layout":
+                _, code, lab, current, cb = it
+                b = Gtk.Button(); b.set_relief(Gtk.ReliefStyle.NONE)
+                row = Gtk.Box(spacing=9)
+                chip = Gtk.Label(label=code); chip.get_style_context().add_class("lchip"); chip.set_valign(Gtk.Align.CENTER)
+                row.pack_start(chip, False, False, 0)
+                row.pack_start(Gtk.Label(label=lab, xalign=0), True, True, 0)
+                if current:
+                    b.get_style_context().add_class("chosen")
+                    row.pack_end(Ico("check", 13, self._ink(), 2.0), False, False, 0)
+                b.add(row); b.connect("clicked", lambda _b, f=cb: self._choose(f)); box.pack_start(b, False, False, 0)
             elif kind == "check":
                 lab, checked, cb = it[1], it[2], it[3]
                 b = self._row(None, lab, None, True, None, checked)
@@ -175,7 +194,7 @@ class GlassMenu(Gtk.Window):
             return False
         x, y = self.get_position()
         w, h = self.get_allocated_width(), self.get_allocated_height()
-        r = _monitor_rect(x + 10, y + 10)
+        r = self._bounds or _monitor_rect(x + 10, y + 10)
         ny = int(max(r.y + 4, min(r.y + r.height - h - 4, y)))
         if ny != y:
             self.move(x, ny)
@@ -211,12 +230,17 @@ class GlassMenu(Gtk.Window):
         close_all(self)                                    # one menu / flyout at a time: opening this one closes the others
         if _popup_hook is not None:
             _popup_hook(self)
+        self._bounds = _app_window_rect(x, y)
         _open.append(self)
+        if self._bounds:
+            self._scroll.set_max_content_height(max(80, self._bounds.height - 8))
+        else:
+            self._scroll.set_max_content_height(max(80, _monitor_rect(x, y).height - 8))
         self.show_all()
         w, h = self.get_preferred_width()[1], self.get_preferred_height()[1]
         if above:
             y -= h                                        # opened from a bottom panel / dock: grow upward
-        r = _monitor_rect(x, y)                               # the monitor the pointer is on (multi-monitor aware)
+        r = self._bounds or _monitor_rect(x, y)               # inside the app's window, else on the monitor the pointer is on
         self.move(int(max(r.x + 4, min(r.x + r.width - w - 4, x))), int(max(r.y + 4, min(r.y + r.height - h - 4, y))))
         self.present()
 
@@ -235,6 +259,23 @@ def close_all(keep=None):
     for m in list(_open):
         if m is not keep and not getattr(m, "sticky", False):
             m.close_menu()
+
+
+def _app_window_rect(x, y):
+    for win in Gtk.Window.list_toplevels():
+        if isinstance(win, GlassMenu) or not win.get_visible() or not win.is_active():
+            continue
+        gw = win.get_window()
+        if gw is None or win.get_type_hint() not in (Gdk.WindowTypeHint.NORMAL, Gdk.WindowTypeHint.DIALOG):
+            continue
+        if win.get_role() == "glitterde-screenshot-area":
+            continue
+        _, ox, oy = gw.get_origin()
+        r = Gdk.Rectangle()
+        r.x, r.y, r.width, r.height = ox, oy, gw.get_width(), gw.get_height()
+        if r.width >= 240 and r.height >= 160 and r.x - 40 <= x <= r.x + r.width + 40 and r.y - 40 <= y <= r.y + r.height + 40:
+            return r
+    return None
 
 
 def _monitor_rect(x, y):

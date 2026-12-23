@@ -7,7 +7,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
-from . import config, scheme, gfx
+from . import accent, config, scheme, gfx
 from . import settings_model as prefs
 from .tokens import active
 from .widgets import CSS, compositing, install_css
@@ -37,7 +37,15 @@ APP_CSS = b"""
 .choicebtn label { color: #2a2d6e; }
 .tilebtn { background-color: rgba(255,255,255,0.55); border-radius: 12px; border: 2px solid transparent; padding: 8px; }
 .tilebtn:checked, .tilebtn.sel { background-color: rgba(255,200,236,0.7); border-color: #ff73c4; }
+.kbcode { font-size: 11px; font-weight: 700; padding: 3px 0; border-radius: 7px; background-color: rgba(120,130,255,0.22); }
+.kbrow { padding: 8px 10px; border-radius: 11px; background-color: rgba(255,255,255,0.40); border: 2px solid transparent; }
+.kbrow.current { border-color: #ff73c4; background-color: rgba(255,200,236,0.55); }
+button.kbadd { padding: 6px 8px; border-radius: 11px; background-image: none; box-shadow: none; background-color: rgba(255,255,255,0.40); }
+.darkpanel .kbrow, .darkpanel button.kbadd { background-color: rgba(255,255,255,0.08); }
+.darkpanel .kbrow.current { background-color: rgba(255,115,196,0.26); }
 .h1 { font-size: 17px; font-weight: 600; }
+.lightpanel row.sideheadrow:hover, .darkpanel row.sideheadrow:hover { background-color: transparent; background-image: none; box-shadow: none; }
+.sidebar label.sidehead { font-size: 10px; font-weight: 700; padding: 6px 4px 1px 4px; }
 .h2 { font-size: 12px; font-weight: 600; }
 .darkpanel label, .darkpanel entry, .darkpanel button { color: #ecebfa; }
 .darkpanel scale value, .darkpanel scale { color: #ecebfa; }
@@ -58,6 +66,7 @@ APP_CSS = b"""
 .darkpanel .choicebtn { background-color: rgba(255,255,255,0.10); border: 1px solid rgba(255,255,255,0.20); }
 .darkpanel .choicebtn:hover { background-color: rgba(255,255,255,0.18); }
 .darkpanel .choicebtn label { color: #ecebfa; }
+.lightpanel .choicebtn.current, .darkpanel .choicebtn.current { background-color: rgba(255,115,196,0.38); border-color: #ff73c4; }
 .darkpanel .tilebtn { background-color: rgba(255,255,255,0.08); }
 .darkpanel .tilebtn:checked, .darkpanel .tilebtn.sel { background-color: rgba(255,115,196,0.26); border-color: #ff73c4; }
 .darkpanel iconview.view { background: transparent; background-color: transparent; color: #ecebfa; font-size: 11px; }
@@ -93,6 +102,10 @@ progressbar progress { background-image: linear-gradient(to right, #ffb8e6, #ff8
 scale trough { background-color: rgba(120,120,220,0.30); border-radius: 3px; min-height: 5px; }
 scale highlight { background-image: linear-gradient(to right, #ffb8e6, #ff8fd2); border-radius: 3px; }
 scale slider { background-color: #fff; border-radius: 9px; min-width: 16px; min-height: 16px; border: none; box-shadow: 0 1px 4px rgba(60,40,140,0.35); }
+.filefoot label { font-size: 11px; }
+.filefoot scale { padding: 0 4px; margin: 0; min-height: 0; }
+.filefoot scale trough { min-height: 3px; margin: 0; }
+.filefoot scale slider { min-width: 10px; min-height: 10px; margin: -4px; padding: 0; background-image: none; border-radius: 999px; }
 switch { background-color: rgba(120,120,220,0.35); border-radius: 12px; border: none; min-width: 40px; min-height: 22px; }
 switch:checked { background-color: #ff73c4; }
 switch slider { background-color: #fff; border-radius: 10px; min-width: 18px; min-height: 18px; border: none; }
@@ -101,8 +114,6 @@ notebook > header > tabs > tab { background-color: rgba(255,255,255,0.10); borde
 notebook > header > tabs > tab:checked { background-color: rgba(255,255,255,0.26); }
 """
 
-# stock Gtk dialogs (file choosers, app chooser ...) cannot be glass; they get an opaque surface in the scheme's colours instead of the
-# transparent one the base sheet would give them (black on a window without an alpha channel).
 _STOCK_TMPL = """
 .glitter-stock.%(c)s, .glitter-stock.%(c)s .background, .glitter-stock.%(c)s box, .glitter-stock.%(c)s stack, .glitter-stock.%(c)s paned,
 .glitter-stock.%(c)s filechooser, .glitter-stock.%(c)s filechooserwidget, .glitter-stock.%(c)s viewport, .glitter-stock.%(c)s actionbar,
@@ -141,7 +152,7 @@ def style_stock_dialog(d):
     Also follows a light/dark switch while the dialog is open."""
     global _stock_provider
     if _stock_provider is None:
-        _stock_provider = Gtk.CssProvider(); _stock_provider.load_from_data(STOCK_CSS)
+        _stock_provider = Gtk.CssProvider(); accent.load(_stock_provider, STOCK_CSS)
         Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), _stock_provider, Gtk.STYLE_PROVIDER_PRIORITY_USER + 14)
     ctx = d.get_style_context()
     ctx.add_class("glitter-stock")
@@ -177,7 +188,7 @@ class GlassWindow(Gtk.Window):
         if ct:
             Gtk.Settings.get_default().set_property("gtk-cursor-theme-name", ct)
         install_css()
-        p = Gtk.CssProvider(); p.load_from_data(APP_CSS)
+        p = Gtk.CssProvider(); accent.load(p, APP_CSS)
         Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), p, Gtk.STYLE_PROVIDER_PRIORITY_USER + 10 + 1)
         self.set_wmclass(wm_class, wm_class)
         self.set_default_size(*size)
