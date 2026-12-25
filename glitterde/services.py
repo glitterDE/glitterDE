@@ -353,7 +353,7 @@ def battery_text(i):
 
 # -------------------------------------------------------- volume / brightness
 class Audio:
-    """Volume via WirePlumber (wpctl) or PulseAudio (pactl); None when neither exists."""
+    """Volume and devices via WirePlumber (wpctl) or PulseAudio (pactl). kind is "sink" (output) or "source" (microphone)."""
 
     def __init__(self):
         self.backend = "wpctl" if shutil.which("wpctl") else "pactl" if shutil.which("pactl") else None
@@ -362,74 +362,98 @@ class Audio:
     def available(self):
         return self.backend is not None
 
-    def get(self, cb):
+    @staticmethod
+    def _wp(kind):
+        return "@DEFAULT_AUDIO_%s@" % kind.upper()
+
+    @staticmethod
+    def _pa(kind):
+        return "@DEFAULT_%s@" % kind.upper()
+
+    def get(self, cb, kind="sink"):
+        """cb(volume 0..1 or None, muted)"""
         if self.backend == "wpctl":
             def p(out):
                 try:
                     cb(float(out.split()[1]), "MUTED" in out)
                 except Exception:
                     cb(None, False)
-            run_async(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"], p)
+            run_async(["wpctl", "get-volume", self._wp(kind)], p)
         elif self.backend == "pactl":
             def p(out):
                 try:
-                    import re
                     pct = int(re.search(r"(\d+)%", out).group(1)) / 100.0
-                    run_async(["pactl", "get-sink-mute", "@DEFAULT_SINK@"], lambda o: cb(pct, bool(o and "yes" in o)))
+                    run_async(["pactl", "get-%s-mute" % kind, self._pa(kind)], lambda o: cb(pct, bool(o and "yes" in o)))
                 except Exception:
                     cb(None, False)
-            run_async(["pactl", "get-sink-volume", "@DEFAULT_SINK@"], p)
+            run_async(["pactl", "get-%s-volume" % kind, self._pa(kind)], p)
         else:
             cb(None, False)
 
-    def set(self, v):
+    def set(self, v, kind="sink"):
         v = max(0.0, min(1.0, v))
         if self.backend == "wpctl":
-            fire(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "%.2f" % v])
+            fire(["wpctl", "set-volume", self._wp(kind), "%.2f" % v])
         elif self.backend == "pactl":
-            fire(["pactl", "set-sink-volume", "@DEFAULT_SINK@", "%d%%" % round(v * 100)])
+            fire(["pactl", "set-%s-volume" % kind, self._pa(kind), "%d%%" % round(v * 100)])
 
-    def toggle_mute(self):
+    def set_mute(self, muted, kind="sink"):
+        self._mute("1" if muted else "0", kind)
+
+    def toggle_mute(self, kind="sink"):
+        self._mute("toggle", kind)
+
+    def _mute(self, value, kind):
         if self.backend == "wpctl":
-            fire(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"])
+            fire(["wpctl", "set-mute", self._wp(kind), value])
         elif self.backend == "pactl":
-            fire(["pactl", "set-sink-mute", "@DEFAULT_SINK@", "toggle"])
+            fire(["pactl", "set-%s-mute" % kind, self._pa(kind), value])
 
-    # ---- output devices
+    # ---- devices
     def sinks(self, cb):
-        """cb([(key, label, is_default), ...]): every audio output (speakers, headphones, HDMI, Bluetooth ...). `key` is what set_default() wants."""
+        self.devices("sink", cb)
+
+    def devices(self, kind, cb):
+        """cb([(key, label, is_default), ...]). `key` is what set_default() wants."""
         if self.backend == "wpctl":
-            run_async(["wpctl", "status"], lambda out: cb(parse_wpctl_sinks(out or "")))
+            run_async(["wpctl", "status"], lambda out: cb(parse_wpctl_devices(out or "", kind)))
         elif self.backend == "pactl":
             def listed(out):
-                found = parse_pactl_sinks(out or "")
-                run_async(["pactl", "get-default-sink"], lambda d: cb([(k, lab, k == (d or "").strip()) for k, lab in found]))
-            run_async(["pactl", "list", "sinks"], listed)
+                found = parse_pactl_devices(out or "", kind)
+                run_async(["pactl", "get-default-%s" % kind], lambda d: cb([(k, lab, k == (d or "").strip()) for k, lab in found]))
+            run_async(["pactl", "list", kind + "s"], listed)
         else:
             cb([])
 
-    def set_default(self, key, done=None):
-        """Make `key` (from sinks()) the default output. Streams that are playing move with it. done() runs afterwards."""
+    def set_default(self, key, done=None, kind="sink"):
+        """Make `key` (from devices()) the default. Streams that are playing / recording move with it. done() runs afterwards."""
         key = str(key)
         if self.backend == "wpctl":                            # WirePlumber moves the running streams by itself
             run_async(["wpctl", "set-default", key], lambda _o: done and done())
         elif self.backend == "pactl":
+            stream = "sink-input" if kind == "sink" else "source-output"
+
             def moved(out):
                 for line in (out or "").splitlines():
                     sid = line.split("\t")[0].strip()
                     if sid.isdigit():
-                        fire(["pactl", "move-sink-input", sid, key])
+                        fire(["pactl", "move-" + stream, sid, key])
                 if done:
                     done()
-            run_async(["pactl", "set-default-sink", key],
-                      lambda _o: run_async(["pactl", "list", "short", "sink-inputs"], moved))
+            run_async(["pactl", "set-default-" + kind, key],
+                      lambda _o: run_async(["pactl", "list", "short", stream + "s"], moved))
         elif done:
             done()
 
 
 def parse_wpctl_sinks(text):
-    """[(id, label, is_default)] from `wpctl status` (the lines under  Audio > Sinks:). The default output carries a '*'."""
+    return parse_wpctl_devices(text, "sink")
+
+
+def parse_wpctl_devices(text, kind):
+    """[(id, label, is_default)] from `wpctl status` (the lines under Audio > Sinks: or Sources:). The default carries a '*'."""
     out, in_audio, in_sinks = [], False, False
+    heading = kind.capitalize() + "s:"
     for raw in text.splitlines():
         line = raw.strip(" \t│├└─")
         if not raw.startswith((" ", "\t", "│", "├", "└")) and line:                    # a top-level heading: Audio / Video / Settings
@@ -438,7 +462,7 @@ def parse_wpctl_sinks(text):
         if not in_audio or not line:
             continue
         if line.endswith(":") and not line[0].isdigit() and not line.startswith("*"):  # a tree heading: Devices: / Sinks: / Sources: ...
-            in_sinks = line == "Sinks:"
+            in_sinks = line == heading
             continue
         if not in_sinks:
             continue
@@ -449,16 +473,21 @@ def parse_wpctl_sinks(text):
 
 
 def parse_pactl_sinks(text):
-    """[(name, description)] from `pactl list sinks`."""
+    return parse_pactl_devices(text, "sink")
+
+
+def parse_pactl_devices(text, kind):
+    """[(name, description)] from `pactl list sinks` / `pactl list sources` (without the "monitor of ..." loopbacks)."""
     out, name = [], None
     for line in text.splitlines():
         t = line.strip()
-        if t.startswith("Sink #"):
+        if t.startswith(("Sink #", "Source #")):
             name = None
         elif t.startswith("Name:"):
             name = t[5:].strip()
         elif t.startswith("Description:") and name:
-            out.append((name, t[12:].strip() or name))
+            if not (kind == "source" and name.endswith(".monitor")):
+                out.append((name, t[12:].strip() or name))
             name = None
     return out
 
@@ -587,7 +616,28 @@ class Media:
                                    "/org/mpris/MediaPlayer2", MPRIS + ".Player", Gio.DBusSignalFlags.NONE, self._props)
         self.conn.signal_subscribe("org.freedesktop.DBus", "org.freedesktop.DBus", "NameOwnerChanged",
                                    "/org/freedesktop/DBus", None, Gio.DBusSignalFlags.NONE, self._owner)
+        self.conn.signal_subscribe(None, MPRIS + ".Player", "Seeked", "/org/mpris/MediaPlayer2", None,
+                                   Gio.DBusSignalFlags.NONE, self._seeked)
         self._scan()
+
+    def _seeked(self, conn, sender, path, iface, sig, params, *_):
+        self.refresh()
+
+    def sync_position(self):
+        if not self.name or self.status != "Playing":
+            return
+        self.conn.call(self.name, "/org/mpris/MediaPlayer2", "org.freedesktop.DBus.Properties", "Get",
+                       GLib.Variant("(ss)", (MPRIS + ".Player", "Position")), GLib.VariantType("(v)"),
+                       Gio.DBusCallFlags.NONE, 800, None, self._got_position, self.name)
+
+    def _got_position(self, conn, res, name):
+        try:
+            pos = int(conn.call_finish(res).unpack()[0])
+        except (GLib.Error, TypeError, ValueError):
+            return
+        if name != self.name or (pos == 0 and self.position_us() > 3_000_000):
+            return
+        self._pos_base = (pos, time.monotonic())
 
     def _call(self, name, iface, method, args=None, rtype=None):
         return self.conn.call_sync(name, "/org/mpris/MediaPlayer2", iface, method, args,
@@ -668,7 +718,10 @@ class Media:
 
     def position_us(self):
         base, t0 = self._pos_base
-        return base + (int((time.monotonic() - t0) * 1e6) if self.status == "Playing" else 0)
+        pos = base + (int((time.monotonic() - t0) * 1e6) if self.status == "Playing" else 0)
+        if self.length > 0 and pos > self.length:
+            pos = pos % self.length if self.status == "Playing" and pos > self.length + 1_000_000 else self.length
+        return max(0, pos)
 
     def seek_to(self, frac):
         """Jump to a fraction of the current track (MPRIS SetPosition)."""

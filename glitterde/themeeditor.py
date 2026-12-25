@@ -14,7 +14,8 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
-from . import config, scheme, tokens
+from .i18n import tr
+from . import accent, config, scheme, tokens
 from .menus import ChoiceButton
 from .widgets import label
 
@@ -123,7 +124,7 @@ class ThemeEditor(Gtk.Dialog):
         dark = scheme.is_dark()                                             # follow the desktop colour scheme, not GTK's default (light) theme
         ctx = self.get_style_context()
         ctx.add_class("themeeditor-dark" if dark else "themeeditor-light"); ctx.add_class(scheme.panel_class())
-        prov = Gtk.CssProvider(); prov.load_from_data(EDITOR_CSS)            # screen-wide (a widget-level provider would not reach the children); every rule is scoped by our class
+        prov = Gtk.CssProvider(); accent.load(prov, EDITOR_CSS)            # screen-wide (a widget-level provider would not reach the children); every rule is scoped by our class
         Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), prov, Gtk.STYLE_PROVIDER_PRIORITY_USER + 20)
         self.base, self.on_done = base, on_done
         self.prev_theme = config.load().get("appearance", {}).get("theme", "trans-pride")
@@ -160,10 +161,10 @@ class ThemeEditor(Gtk.Dialog):
         box.pack_start(label("Name", "h2"), False, False, 0); box.pack_start(self.name, False, False, 0)
         mode = ChoiceButton([("light", "Light apps"), ("dark", "Dark apps")], light=True)
         mode.set_active_id(self.meta["appearance"].get("app_scheme", "light")); mode.connect("changed", lambda c: self._set_meta("app_scheme", c.get_active_id()))
-        r = Gtk.Box(spacing=10); r.pack_start(label("App colour scheme"), True, True, 0); r.pack_end(mode, False, False, 0)
+        r = Gtk.Box(spacing=10); r.pack_start(label(tr("App colour scheme")), True, True, 0); r.pack_end(mode, False, False, 0)
         box.pack_start(r, False, False, 4)
 
-        box.pack_start(label("Colours", "h2"), False, False, 4)
+        box.pack_start(label(tr("Colours"), "h2"), False, False, 4)
         for title, path in COLOURS:
             try:
                 cur = tokens.hex_rgba(_get(self.pal, path))

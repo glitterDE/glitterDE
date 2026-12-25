@@ -42,6 +42,7 @@ install: all
 	done
 	sed -e 's|^Exec=.*|Exec=$(BINDIR)/glitterde-session|' -e 's|^TryExec=.*|TryExec=$(BINDIR)/glitterde-session|' packaging/glitterde.desktop \
 	    > $(DESTDIR)$(DATADIR)/xsessions/glitterde.desktop; chmod 644 $(DESTDIR)$(DATADIR)/xsessions/glitterde.desktop
+	install -m644 packaging/glitterde-mimeapps.list $(DESTDIR)$(DATADIR)/applications/
 	cp -a share/icons/hicolor $(DESTDIR)$(DATADIR)/icons/
 	cp -a share/icons/glitterde share/icons/glitterde-glass $(DESTDIR)$(DATADIR)/icons/
 	[ ! -x bin/yad ] || install -m755 bin/yad $(DESTDIR)$(LIBDIR)/bin/yad
@@ -51,7 +52,7 @@ uninstall:
 	rm -rf $(DESTDIR)$(LIBDIR) $(DESTDIR)$(DATADIR)/doc/glitterde $(DESTDIR)$(DATADIR)/xsessions/glitterde.desktop \
 	       $(DESTDIR)$(DATADIR)/icons/glitterde $(DESTDIR)$(DATADIR)/icons/glitterde-glass
 	for a in $(APPS); do rm -f $(DESTDIR)$(BINDIR)/$$a; done
-	rm -f $(DESTDIR)$(DATADIR)/applications/glitterde-*.desktop
+	rm -f $(DESTDIR)$(DATADIR)/applications/glitterde-*.desktop $(DESTDIR)$(DATADIR)/applications/glitterde-mimeapps.list
 
 # source tarball for the package recipes: dist/glitterde-VERSION.tar.gz (no build products, no caches)
 dist:

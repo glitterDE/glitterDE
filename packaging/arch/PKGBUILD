@@ -1,17 +1,18 @@
 # Maintainer: rubythecutie <228643222+rubythecutie@users.noreply.github.com>
 pkgname=glitterde
-pkgver=0.15.1
+pkgver=0.16.0
 pkgrel=1
 pkgdesc='A customisable but pretty desktop environment :3'
 arch=('x86_64' 'aarch64')
-url='https://example.invalid/glitterde'
+url='https://glitterde.github.io'
 license=('GPL-3.0-only')
 depends=('python' 'python-gobject' 'python-cairo' 'python-xlib' 'python-pillow' 'gtk3' 'libwnck3' 'vte3' 'gdk-pixbuf2'
-         'pango' 'cairo' 'libx11' 'libxcb' 'librsvg' 'libxcomposite' 'libxdamage' 'libxfixes' 'libxext' 'dbus' 'xdg-utils' 'hicolor-icon-theme')
+         'pango' 'cairo' 'libx11' 'libxcb' 'librsvg' 'libxcomposite' 'libxdamage' 'libxfixes' 'libxext' 'dbus' 'xdg-utils' 'hicolor-icon-theme' 'xorg-setxkbmap')
 makedepends=('gcc' 'make' 'pkgconf' 'autoconf' 'automake' 'libtool' 'intltool' 'gettext')
 optdepends=('udisks2: mount USB sticks and other removable drives automatically'
             'polkit-gnome: authorisation prompts (shutdown while others are logged in ...)'
             'networkmanager: Wi-Fi and network settings'
+            'iw: to determine whether to show Wi-Fi 5/6/7 on the panel icon'
             'bluez: Bluetooth settings'
             'wireplumber: audio output control'
             'brightnessctl: backlight control'
@@ -20,7 +21,8 @@ optdepends=('udisks2: mount USB sticks and other removable drives automatically'
             'ttf-jetbrains-mono: the terminal font'
             'libnotify: notify-send'
             'polkit-gnome: authentication prompts'
-            'gammastep: night light')
+            'gammastep: night light'
+            'noto-fonts-emoji: flags in the language list')
 install=glitterde.install
 source=("$pkgname-$pkgver.tar.gz")
 sha256sums=('SKIP')

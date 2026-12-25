@@ -3,6 +3,7 @@
 Applications ask for roles ("accent.primary"), never literal colours (HIG s.28).
 """
 import os
+import re
 
 try:                                    # Python >= 3.11
     import tomllib as _toml
@@ -228,6 +229,10 @@ class Theme:
         acc = self.user.get("accent", {}).get("primary")
         if acc and isinstance(acc, str) and len(acc.lstrip("#")) in (3, 6, 8) and all(c in "0123456789abcdefABCDEF" for c in acc.lstrip("#")):
             self.pal["accent"]["primary"] = acc                # an invalid accent in settings.toml is ignored, not a crash
+            if re.fullmatch(r"#[0-9a-fA-F]{6}", acc):
+                ch = [int(acc[i:i + 2], 16) for i in (1, 3, 5)]
+                self.pal["accent"]["hover"] = "#%02x%02x%02x" % tuple(round(v + (255 - v) * 0.25) for v in ch)
+                self.pal["accent"]["pressed"] = "#%02x%02x%02x" % tuple(round(v * 0.8) for v in ch)
         if os.environ.get("GLITTERDE_REDUCED_EFFECTS"):
             self.transparency = self.blur = False
 

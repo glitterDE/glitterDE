@@ -17,8 +17,8 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
-from . import config, scheme
-from .screenshot import crop, grab_screen, notify, save_pixbuf, shot_folder
+from . import accent, config, scheme
+from .screenshot import crop, grab_screen, notify, pointer_monitor, save_pixbuf, shot_folder
 from .widgets import Ico, install_css
 
 CSS = b"""
@@ -56,9 +56,13 @@ def window_rects(skip):
 
 
 class ShotBar(Gtk.Window):
-    def __init__(self, frozen, win_rects, mode="area"):
+    def __init__(self, frozen, win_rects, mode="area", monitor=None):
         super().__init__()
-        self.frozen, self.win_rects = frozen, win_rects
+        self.monitor = monitor or (0, 0, frozen.get_width(), frozen.get_height())
+        mx, my, mw, mh = self.monitor
+        self.frozen = crop(frozen, mx, my, mw, mh) or frozen
+        self.win_rects = [(x - mx, y - my, w, h) for x, y, w, h in win_rects]
+        self.move(mx + mw // 4, my + mh // 4)
         conf = config.load().get("screenshot", {})
         self.mode = conf.get("mode", mode) if conf.get("mode") in ("area", "full", "window") else mode
         self.delay = int(conf.get("delay", 0)) if int(conf.get("delay", 0)) in DELAYS else 0
@@ -66,7 +70,7 @@ class ShotBar(Gtk.Window):
         self.start = self.cur = None
         self.hover = None
         install_css()
-        p = Gtk.CssProvider(); p.load_from_data(CSS)
+        p = Gtk.CssProvider(); accent.load(p, CSS)
         Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), p, Gtk.STYLE_PROVIDER_PRIORITY_USER + 20)
         # NOTE: no set_app_paintable(True): on a depth-24 window inside the WM's 32-bit frame it leaves the alpha channel at 0 and the
         # compositor then shows the whole window as black (that is what made the old area picker look like a frozen screen).
@@ -150,7 +154,7 @@ class ShotBar(Gtk.Window):
         if r and r[2] > 0 and r[3] > 0:
             cr.save(); cr.rectangle(*r); cr.clip()
             Gdk.cairo_set_source_pixbuf(cr, self.frozen, 0, 0); cr.paint(); cr.restore()
-            cr.set_source_rgba(1, 0.6, 0.85, 1); cr.set_line_width(2); cr.rectangle(r[0] + 1, r[1] + 1, max(0, r[2] - 2), max(0, r[3] - 2)); cr.stroke()
+            cr.set_source_rgba(*accent.rgb((1, 0.6, 0.85, 1))); cr.set_line_width(2); cr.rectangle(r[0] + 1, r[1] + 1, max(0, r[2] - 2), max(0, r[3] - 2)); cr.stroke()
             if self.mode == "area":
                 cr.set_source_rgba(0.1, 0.05, 0.25, 0.85); cr.rectangle(r[0], max(0, r[1] - 24), 92, 22); cr.fill()
                 cr.set_source_rgb(1, 1, 1); cr.set_font_size(13); cr.move_to(r[0] + 8, max(0, r[1] - 24) + 16); cr.show_text("%d × %d" % (r[2], r[3]))
@@ -218,7 +222,7 @@ class ShotBar(Gtk.Window):
         self.hide()
         if delay:
             notify("Screenshot in %d seconds" % delay, "")
-            GLib.timeout_add(delay * 1000 + 200, lambda: (self._finish(grab_screen(), rect, copy), False)[1])
+            GLib.timeout_add(delay * 1000 + 200, lambda: (self._finish(crop(grab_screen(), *self.monitor) or grab_screen(), rect, copy), False)[1])
         else:
             self._finish(frozen, rect, copy)                      # what you saw when you pressed the key, not what happened since
 
@@ -230,10 +234,11 @@ class ShotBar(Gtk.Window):
 def main(mode="area"):
     # Freeze FIRST, before any of our own windows exist, so the picture is exactly what was on screen.
     frozen = grab_screen()
+    monitor = pointer_monitor()
     rects = window_rects(None)
     if os.environ.get("GLITTERDE_DEBUG"):
         frozen.savev("/tmp/frozen_debug.png", "png", [], [])
-    win = ShotBar(frozen, rects, mode)
+    win = ShotBar(frozen, rects, mode, monitor)
     win.connect("destroy", lambda *_: None)
     win.show_all()
     win.present()

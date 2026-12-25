@@ -10,7 +10,7 @@ from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
 from . import netbt, scheme
 from .menus import GlassConfirm
-from .widgets import Ico, label
+from .widgets import Ico, flyout_head, label
 
 
 class Host:
@@ -511,28 +511,45 @@ def refit(widget, delay=170):
 
 
 def row_opened(lst, row):
-    """A row in a popup list opened or closed. The list sits in a scroller capped at ~250px, so the opened options used to appear
-    \"not to expand\" (they were clipped below the cap). Raise the cap while any row is open, scroll the row fully into view and make the
-    flyout window itself grow (or shrink back) to fit."""
+    """A row in a list opened or closed: scroll it fully into view. A FitScroller flyout resizes itself to the content; other
+    scrollers (a Settings page) are left alone so the window keeps the size the user gave it."""
     sc = lst.get_ancestor(Gtk.ScrolledWindow)
     if sc is None:
         return
-    base = getattr(sc, "_glitter_base", None)
-    if base is None:
-        base = sc._glitter_base = sc.get_max_content_height()
-    any_open = any(r.rev.get_reveal_child() for r in lst.rows.values())
-    sc.set_max_content_height(base + 260 if any_open else base)
-    sc.queue_resize()
 
     def reveal():
         if row.get_parent() is None or not row.rev.get_reveal_child():
             return False
-        pt = row.translate_coordinates(lst, 0, 0)
+        pt = row.translate_coordinates(sc.get_child(), 0, 0)
         if pt:
             sc.get_vadjustment().clamp_page(pt[1], pt[1] + row.get_allocated_height())
         return False
-    GLib.timeout_add(180, reveal)
-    refit(sc)
+    GLib.timeout_add(200, reveal)
+    if isinstance(sc, FitScroller):
+        refit(sc)
+
+
+class FitScroller(Gtk.ScrolledWindow):
+    def __init__(self, reserve=420, floor=220):
+        super().__init__()
+        self.reserve, self.floor = reserve, floor
+        self.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+
+    def _height(self, width=-1):
+        child = self.get_child()
+        if child is None or not child.get_visible():
+            return 0
+        nat = (child.get_preferred_height_for_width(width) if width > 0 else child.get_preferred_height())[1]
+        scr = Gdk.Screen.get_default()
+        return int(min(nat, max(self.floor, scr.get_height() - self.reserve)))
+
+    def do_get_preferred_height(self):
+        h = self._height()
+        return h, h
+
+    def do_get_preferred_height_for_width(self, width):
+        h = self._height(width)
+        return h, h
 
 
 class NetRow(Gtk.Box):
@@ -805,7 +822,7 @@ class WifiPanel(Gtk.Box):
         head.pack_start(label("Network", "big"), True, True, 0)
         self.sw = Sw(lambda on: model.set_wifi(on))
         head.pack_end(self.sw, False, False, 0)
-        self.pack_start(head, False, False, 2)
+        flyout_head(self, head)
         self.status = label("", "muted")
         self.pack_start(self.status, False, False, 0)
         self.msg = note("")
@@ -814,8 +831,7 @@ class WifiPanel(Gtk.Box):
         self.pack_start(self.links, False, False, 0)
         self.link_rows = {}
         self.list = WifiList(model, True)
-        sc = Gtk.ScrolledWindow(); sc.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        sc.set_propagate_natural_height(True); sc.set_max_content_height(250); sc.set_min_content_height(40)
+        sc = FitScroller()
         sc.add(self.list)
         self.sc = sc
         self.pack_start(sc, True, True, 0)
@@ -892,7 +908,7 @@ class VpnPanel(Gtk.Box):
         self.ico = Ico("shield", 16, ink(), 1.5)
         head.pack_start(self.ico, False, False, 0)
         head.pack_start(label("VPN", "big"), True, True, 0)
-        self.pack_start(head, False, False, 2)
+        flyout_head(self, head)
         self.status = label("", "muted")
         self.pack_start(self.status, False, False, 0)
         self.rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
@@ -1146,7 +1162,7 @@ class BtPanel(Gtk.Box):
         head.pack_start(label("Bluetooth", "big"), True, True, 0)
         self.sw = Sw(self._power)
         head.pack_end(self.sw, False, False, 0)
-        self.pack_start(head, False, False, 2)
+        flyout_head(self, head)
         self.status = label("", "muted")
         self.pack_start(self.status, False, False, 0)
         self.msg = note("")
@@ -1161,8 +1177,7 @@ class BtPanel(Gtk.Box):
         self.near_head.pack_end(self.scan_btn, False, False, 0)
         self.pack_start(self.near_head, False, False, 2)
         self.near = BtList(bt, host, True, True, "")
-        sc = Gtk.ScrolledWindow(); sc.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        sc.set_propagate_natural_height(True); sc.set_max_content_height(200); sc.set_min_content_height(20)
+        sc = FitScroller(reserve=460, floor=180)
         sc.add(self.near)
         self.sc = sc
         self.pack_start(sc, True, True, 0)

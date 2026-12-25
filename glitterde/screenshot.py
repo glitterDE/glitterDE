@@ -24,6 +24,17 @@ def grab_screen():
     return Gdk.pixbuf_get_from_window(root, 0, 0, root.get_width(), root.get_height())
 
 
+def pointer_monitor():
+    from .gfx import gdk_monitors
+    _, px, py = Gdk.Display.get_default().get_default_seat().get_pointer().get_position()
+    mons = gdk_monitors()
+    for m in mons:
+        if m[0] <= px < m[0] + m[2] and m[1] <= py < m[1] + m[3]:
+            return tuple(m)
+    root = Gdk.get_default_root_window()
+    return tuple(mons[0]) if mons else (0, 0, root.get_width(), root.get_height())
+
+
 def active_window_rect():
     """(x, y, w, h) of the focused window including its titlebar, or None."""
     try:
@@ -114,7 +125,10 @@ class Selector(Gtk.Window):
 
     def __init__(self, pb, done):
         super().__init__()
-        self.pb, self.done = pb, done
+        mx, my, mw, mh = pointer_monitor()
+        self.origin = (mx, my)
+        self.pb, self.done = crop(pb, mx, my, mw, mh) or pb, done
+        self.move(mx + mw // 4, my + mh // 4)
         self.set_decorated(False); self.fullscreen(); self.set_keep_above(True)      # not app-paintable: that renders black under glitter-comp
         self.set_role("glitterde-screenshot-area")
         self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK | Gdk.EventMask.POINTER_MOTION_MASK | Gdk.EventMask.KEY_PRESS_MASK)
@@ -137,7 +151,8 @@ class Selector(Gtk.Window):
         if r and r[2] > 0 and r[3] > 0:
             cr.save(); cr.rectangle(*r); cr.clip()
             Gdk.cairo_set_source_pixbuf(cr, self.pb, 0, 0); cr.paint(); cr.restore()
-            cr.set_source_rgba(1, 0.6, 0.85, 1); cr.set_line_width(2); cr.rectangle(r[0] + 1, r[1] + 1, r[2] - 2, r[3] - 2); cr.stroke()
+            from . import accent
+            cr.set_source_rgba(*accent.rgb((1, 0.6, 0.85, 1))); cr.set_line_width(2); cr.rectangle(r[0] + 1, r[1] + 1, r[2] - 2, r[3] - 2); cr.stroke()
             cr.set_source_rgba(0.1, 0.05, 0.25, 0.85); cr.rectangle(r[0], max(0, r[1] - 24), 92, 22); cr.fill()
             cr.set_source_rgb(1, 1, 1); cr.set_font_size(13); cr.move_to(r[0] + 8, max(0, r[1] - 24) + 16); cr.show_text("%d × %d" % (r[2], r[3]))
         else:
@@ -164,6 +179,8 @@ class Selector(Gtk.Window):
         return True
 
     def _finish(self, rect):
+        if rect:
+            rect = (rect[0] + self.origin[0], rect[1] + self.origin[1], rect[2], rect[3])
         self.hide(); self.destroy(); self.done(rect)
 
 

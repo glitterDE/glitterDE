@@ -131,11 +131,31 @@ def apply_cursor(theme=None, size=None, process_env=True):
                 pass
 
 
+def claim_folders():
+    try:
+        from gi.repository import Gio, GLib
+        cur = Gio.AppInfo.get_default_for_type("inode/directory", False)
+        if cur is None or cur.get_id() not in ("org.gnome.Nautilus.desktop", "nautilus.desktop"):
+            return
+        path = os.path.join(GLib.get_user_config_dir(), "glitterde-mimeapps.list")
+        kf = GLib.KeyFile()
+        if os.path.exists(path):
+            kf.load_from_file(path, GLib.KeyFileFlags.KEEP_COMMENTS)
+            if kf.has_group("Default Applications") and "inode/directory" in kf.get_keys("Default Applications")[0]:
+                return
+        kf.set_string("Default Applications", "inode/directory", "glitterde-files.desktop")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        kf.save_to_file(path)
+    except Exception as e:                            # best effort, like the rest of the session setup
+        print("folder default not set: %s" % e, file=sys.stderr)
+
+
 def main(argv):
     if "--env" in argv:
         print("\n".join(env_lines()))
     if "--apply" in argv:
         apply_cursor()
+        claim_folders()
     if not argv:
         print(__doc__)
     return 0

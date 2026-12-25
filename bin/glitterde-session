@@ -37,7 +37,7 @@ echo "python: $(python3 --version 2>&1)  user: $(id -un)  host: $(hostname 2>/de
 # ---- logs: ~/.local/state/glitterde/{session,comp,wm,shell}.log (the previous session's logs are kept as *.log.old)
 LOGDIR="${XDG_STATE_HOME:-$HOME/.local/state}/glitterde"; mkdir -p "$LOGDIR" 2>/dev/null
 # (not session.log: it is already open and has this session's header in it; it is rotated by size at the top of this script)
-for f in comp wm shell; do [ -f "$LOGDIR/$f.log" ] && mv -f "$LOGDIR/$f.log" "$LOGDIR/$f.log.old"; done
+for f in comp wm shell files; do [ -f "$LOGDIR/$f.log" ] && mv -f "$LOGDIR/$f.log" "$LOGDIR/$f.log.old"; done
 slog() { echo "$(date '+%F %T') $*" >> "$LOGDIR/session.log"; }
 
 # run a component; if it CRASHES (non-zero exit) start it again (max 5 times a minute). A clean exit (0) ends supervision.
@@ -66,6 +66,8 @@ if [ -z "$GLITTERDE_NO_COMP" ] && [ -x "$BIN/glitter-comp" ]; then
 fi
 if [ -n "$GLITTERDE_WM" ]; then supervise wm "$GLITTERDE_WM" & else supervise wm "$BIN/glitter-wm" & fi
 SUPS="$SUPS $!"
+# "Show in folder" from browsers and other apps opens SparkFiles
+supervise files python3 -m glitterde.filemanager1 & SUPS="$SUPS $!"
 
 # wait (max ~5 s) until the window manager has announced itself, so the shell's first windows get framed
 python3 - <<'PY'

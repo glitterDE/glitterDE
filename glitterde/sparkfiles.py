@@ -10,7 +10,7 @@ gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GdkPixbuf, GObject, Gio, GLib, Gtk  # noqa: E402
 import cairo  # noqa: E402
 
-from . import appkit, config
+from . import accent, appkit, config
 from . import icons as ic
 from .gfx import fill_rrect, text
 from .filesops import FileOps
@@ -48,6 +48,11 @@ class SparkFiles(FileOps, appkit.GlassWindow):
         self.sort = saved.get("sort", "name") if saved.get("sort") in ("name", "size", "type", "modified") else "name"
         self.sort_rev = bool(saved.get("reverse", False))
         self.view = "list" if saved.get("mode") == "list" else "icons"
+        try:
+            self.icon_px = min(128, max(32, int(saved.get("size", 48))))
+        except (TypeError, ValueError):
+            self.icon_px = 48
+        self._size_t = None
         self._row_icons = {}
         self.monitor, self._reload_id = None, None
 
@@ -149,7 +154,7 @@ class SparkFiles(FileOps, appkit.GlassWindow):
             if right:
                 col.set_alignment(1.0)
             if key == "name":
-                pr = Gtk.CellRendererPixbuf(); pr.set_padding(6, 3); col.pack_start(pr, False); col.add_attribute(pr, "pixbuf", 0)
+                pr = Gtk.CellRendererPixbuf(); pr.set_padding(6, 3); col.pack_start(pr, False); col.add_attribute(pr, "pixbuf", 0); self._pix_cell = pr
             tr = Gtk.CellRendererText(); tr.set_padding(12, 7)
             tr.set_property("foreground-rgba", Gdk.RGBA(*ink()))
             if key == "name":
@@ -176,7 +181,15 @@ class SparkFiles(FileOps, appkit.GlassWindow):
         cwrap = Gtk.Box(); cwrap.get_style_context().add_class("inner"); cwrap.pack_start(self.stack, True, True, 0)
         body.pack_start(cwrap, True, True, 0)
         self.status = label("", "muted"); self.status.set_margin_start(8)
-        outer.pack_start(self.status, False, False, 0)
+        foot = Gtk.Box(spacing=8); foot.get_style_context().add_class("filefoot"); foot.pack_start(self.status, True, True, 0)
+        self.size_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 32, 128, 8)
+        self.size_scale.set_draw_value(False); self.size_scale.set_size_request(120, -1); self.size_scale.set_valign(Gtk.Align.CENTER); self.size_scale.set_value(self.icon_px)
+        self.size_scale.set_can_focus(False); self.size_scale.set_margin_end(8)
+        self.size_scale.set_tooltip_text("Icon size (Ctrl + scroll, Ctrl + plus / minus, Ctrl+0 to reset)")
+        self.size_scale.connect("value-changed", lambda w: self.set_icon_size(w.get_value()))
+        foot.pack_end(self.size_scale, False, False, 0)
+        outer.pack_start(foot, False, False, 0)
+        sw.connect("scroll-event", self._size_scroll); lsw.connect("scroll-event", self._size_scroll)
 
         self._build_places()
         self._style_list()
@@ -197,7 +210,7 @@ class SparkFiles(FileOps, appkit.GlassWindow):
         tab_edge = "rgba(168,150,255,0.60)" if dark else "rgba(96,108,255,0.55)"
         band_ink = "#ffffff" if dark else "#1f2160"
         css = Gtk.CssProvider()
-        css.load_from_data(("""
+        accent.load(css, ("""
         treeview.view.filelist { background-color: transparent; background-image: none; }
         treeview.view.filelist:selected, treeview.view.filelist:selected:focus { background-color: transparent; background-image: none; color: %s; }
         treeview.view.filelist header button { background: transparent; border: none; box-shadow: none; font-weight: 600; padding: 6px 0; }
@@ -262,7 +275,7 @@ class SparkFiles(FileOps, appkit.GlassWindow):
 
     # ------------------------------------------------------------- views and sorting
     def _save_view(self):
-        d = config.load("files.toml"); d["view"] = {"mode": self.view, "sort": self.sort, "reverse": self.sort_rev}
+        d = config.load("files.toml"); d["view"] = {"mode": self.view, "sort": self.sort, "reverse": self.sort_rev, "size": self.icon_px}
         config.save(d, "files.toml")
 
     def _apply_view(self):
@@ -275,6 +288,37 @@ class SparkFiles(FileOps, appkit.GlassWindow):
     def toggle_view(self, *_):
         self.view = "icons" if self.view == "list" else "list"
         self._save_view(); self._apply_view(); self.refresh()
+
+    def set_icon_size(self, px):
+        px = int(min(128, max(32, round(px / 8.0) * 8)))
+        if px == self.icon_px:
+            return
+        self.icon_px = px
+        if int(self.size_scale.get_value()) != px:
+            self.size_scale.set_value(px)
+        if self._size_t:
+            GLib.source_remove(self._size_t)
+
+        def apply():
+            self._size_t = None
+            keep = {c.file.get_uri() for c in self.flow.get_selected_children()}
+            self._save_view(); self.refresh()
+            for c in self.flow.get_children():
+                if c.file.get_uri() in keep:
+                    self.flow.select_child(c)
+            return False
+        self._size_t = GLib.timeout_add(90, apply)
+
+    def _size_scroll(self, w, ev):
+        if not ev.state & Gdk.ModifierType.CONTROL_MASK:
+            return False
+        step = {Gdk.ScrollDirection.UP: 1, Gdk.ScrollDirection.DOWN: -1}.get(ev.direction, 0)
+        if ev.direction == Gdk.ScrollDirection.SMOOTH:
+            dy = ev.get_scroll_deltas()[2]
+            step = -1 if dy > 0 else 1 if dy < 0 else 0
+        if step:
+            self.set_icon_size(self.icon_px + 8 * step)
+        return True
 
     def header_sort(self, key):
         """Click a column header: sort by it; click the same one again: reverse."""
@@ -300,16 +344,17 @@ class SparkFiles(FileOps, appkit.GlassWindow):
         return dirs + files                                                   # folders stay first, whatever the order
 
     def _row_icon(self, is_dir, name, ext):
-        k = (is_dir, name if is_dir else ext)
+        px = round(28 * self.icon_px / 48)
+        k = (is_dir, name if is_dir else ext, px)
         pb = self._row_icons.get(k)
         if pb is None:
-            surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 28, 28); cr = cairo.Context(surf)
-            cr.scale(0.58, 0.58)
+            surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, px, px); cr = cairo.Context(surf)
+            cr.scale(px / 48.0, px / 48.0)
             class _D:                                                          # SparkFiles' painter wants a DrawingArea-like object
                 def get_allocated_width(self): return 48
                 def get_allocated_height(self): return 48
             self._draw_icon(_D(), cr, is_dir, name, ext)
-            pb = self._row_icons[k] = Gdk.pixbuf_get_from_surface(surf, 0, 0, 28, 28)
+            pb = self._row_icons[k] = Gdk.pixbuf_get_from_surface(surf, 0, 0, px, px)
         return pb
 
     # drag-select from the gutter around the list view
@@ -734,6 +779,9 @@ class SparkFiles(FileOps, appkit.GlassWindow):
             err = e.message
         entries = self._sorted(entries)
         if self.view == "list":
+            px = round(28 * self.icon_px / 48)
+            self._pix_cell.set_fixed_size(px + 12, px + 6)
+            self.cols["name"].queue_resize()
             for i in entries:
                 is_dir = i.get_file_type() == Gio.FileType.DIRECTORY
                 nm = i.get_display_name(); ext = os.path.splitext(nm)[1].lstrip(".").lower()
@@ -769,10 +817,11 @@ class SparkFiles(FileOps, appkit.GlassWindow):
         name = info.get_display_name()
         ch = Gtk.FlowBoxChild(); ch.info = info; ch.file = self.cwd.get_child(info.get_name())
         v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4); v.set_margin_top(8); v.set_margin_bottom(6)
-        da = Gtk.DrawingArea(); da.set_size_request(76, 52)
+        z = self.icon_px / 48.0
+        da = Gtk.DrawingArea(); da.set_size_request(round(76 * z), round(52 * z))
         ext = os.path.splitext(name)[1].lstrip(".").lower()
-        da.connect("draw", self._draw_icon, is_dir, name, ext)
-        l = label(name, xalign=0.5, ellipsize=False); l.set_line_wrap(True); l.set_max_width_chars(13); l.set_lines(2)
+        da.connect("draw", self._draw_scaled, z, is_dir, name, ext)
+        l = label(name, xalign=0.5, ellipsize=False); l.set_line_wrap(True); l.set_max_width_chars(max(10, round(13 * z))); l.set_lines(2)
         l.set_justify(Gtk.Justification.CENTER)
         from gi.repository import Pango
         l.set_ellipsize(Pango.EllipsizeMode.MIDDLE); l.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
@@ -780,6 +829,14 @@ class SparkFiles(FileOps, appkit.GlassWindow):
         ch.add(v); ch.set_tooltip_text(name)
         ch.connect("button-press-event", self._item_click)
         return ch
+
+    def _draw_scaled(self, da, cr, z, is_dir, name, ext):
+        class _Base:
+            def get_allocated_width(self): return 76
+            def get_allocated_height(self): return 52
+        cr.translate(da.get_allocated_width() / 2 - 38 * z, da.get_allocated_height() / 2 - 26 * z)
+        cr.scale(z, z)
+        return self._draw_icon(_Base(), cr, is_dir, name, ext)
 
     @staticmethod
     def _draw_icon(da, cr, is_dir, name, ext):
@@ -833,6 +890,27 @@ class SparkFiles(FileOps, appkit.GlassWindow):
             self.go(f)
         else:
             self.open_uri(f.get_uri())
+
+    def select_files(self, files):
+        if any(f.get_basename().startswith(".") for f in files) and not self.hidden:
+            self.hidden = True
+            self.refresh()
+        wanted = lambda g: any(g.equal(f) for f in files)
+        if self.view == "list":
+            sel = self.tree.get_selection()
+            sel.unselect_all()
+            rows = [r.path for r in self.store if wanted(r[6])]
+            for p in rows:
+                sel.select_path(p)
+            if rows:
+                self.tree.scroll_to_cell(rows[0], None, True, 0.5, 0.0)
+        else:
+            self.flow.unselect_all()
+            found = [c for c in self.flow.get_children() if wanted(c.file)]
+            for c in found:
+                self.flow.select_child(c)
+            if found:
+                found[0].grab_focus()
 
     def selected(self):
         if self.view == "list":
@@ -983,6 +1061,12 @@ class SparkFiles(FileOps, appkit.GlassWindow):
             self.forward()
         elif alt and k == Gdk.KEY_Up:
             self.up()
+        elif ctrl and k in (Gdk.KEY_plus, Gdk.KEY_equal, Gdk.KEY_KP_Add):
+            self.set_icon_size(self.icon_px + 8)
+        elif ctrl and k in (Gdk.KEY_minus, Gdk.KEY_KP_Subtract):
+            self.set_icon_size(self.icon_px - 8)
+        elif ctrl and k in (Gdk.KEY_0, Gdk.KEY_KP_0):
+            self.set_icon_size(48)
         elif ctrl and k in (Gdk.KEY_h, Gdk.KEY_H):
             self.toggle_hidden()
         elif ctrl and k == Gdk.KEY_1:
@@ -1032,4 +1116,17 @@ class SparkFiles(FileOps, appkit.GlassWindow):
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
-    appkit.run(SparkFiles(argv[0] if argv else None))
+    if len(argv) < 2 or argv[0] not in ("--select", "--properties"):
+        appkit.run(SparkFiles(argv[0] if argv else None))
+        return
+    files = [Gio.File.new_for_commandline_arg(a) for a in argv[1:]]
+    parent = files[0].get_parent()
+    win = SparkFiles(parent.get_uri() if parent else argv[1])
+
+    def show():
+        win.select_files(files)
+        if argv[0] == "--properties":
+            win.properties(files)
+        return False
+    GLib.idle_add(show)
+    appkit.run(win)

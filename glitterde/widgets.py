@@ -9,7 +9,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
-from . import gfx
+from . import accent, gfx
 from . import icons as ic
 
 CSS = b"""
@@ -98,7 +98,7 @@ levelbar block.filled { background-color: #ff8fd2; border: none; border-radius: 
 def install_css():
     scr = Gdk.Screen.get_default()
     p = Gtk.CssProvider()
-    p.load_from_data(CSS)
+    accent.load(p, CSS)
     Gtk.StyleContext.add_provider_for_screen(scr, p, Gtk.STYLE_PROVIDER_PRIORITY_USER + 10)
     from . import settings_model as prefs
     fam = (prefs.get("fonts.ui") or "").split(",")[0].strip()
@@ -116,6 +116,9 @@ class Region:
         self.shadow, self.rim, self.rr, self.alpha = shadow, rim, rr, alpha
 
 
+SHADOW_PAD = 70
+
+
 class Desktop(Gtk.Fixed):
     """Paints wallpaper, then a glass material behind every registered widget, then the widgets."""
 
@@ -130,6 +133,7 @@ class Desktop(Gtk.Fixed):
         self._wp = None
         self._wp_path = None
         self._cache = {}
+        self._drawn = {}
 
     def add_glass(self, widget, material, radius, **kw):
         self.regions.append(Region(widget, material, radius, **kw))
@@ -140,6 +144,22 @@ class Desktop(Gtk.Fixed):
         if key != self._key and alloc.width > 100:
             self._key = key
             self._build_wall(alloc.width, alloc.height, key[2])
+        self._damage_regions()
+
+    def _damage_regions(self):
+        for r in self.regions:
+            now = None
+            if r.widget.get_visible():
+                pos = r.widget.translate_coordinates(self, 0, 0)
+                a = r.widget.get_allocation()
+                if pos is not None and a.width >= 4:
+                    now = (pos[0], pos[1], a.width, a.height)
+            before = self._drawn.get(r)
+            if now == before:
+                continue
+            self._drawn[r] = now
+            for x, y, w, h in filter(None, (before, now)):
+                self.queue_draw_area(x - SHADOW_PAD, y - SHADOW_PAD, w + 2 * SHADOW_PAD, h + 2 * SHADOW_PAD)
 
     def _build_wall(self, w, h, s):
         wp = self.theme.wallpaper()
@@ -178,14 +198,15 @@ class Desktop(Gtk.Fixed):
             if pos is None or a.width < 4:
                 continue
             x, y = pos
-            m = 60
+            self._drawn[r] = (x, y, a.width, a.height)
+            m = SHADOW_PAD
             if ok and (x + a.width + m < clip.x or x - m > clip.x + clip.width or
                        y + a.height + m < clip.y or y - m > clip.y + clip.height):
                 continue
             rad = self.theme.rad(r.radius)
             key = (x, y, a.width, a.height, r.material, rad, r.shadow, r.rim, r.rr, r.alpha, id(self.glass), sc)
             surf = self._cache.pop(key, None)
-            pad = 70 if r.shadow else 4
+            pad = SHADOW_PAD if r.shadow else 4
             if surf is None:                               # glass is expensive: render once per placement, then blit
                 surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, (a.width + 2 * pad) * sc, (a.height + 2 * pad) * sc)
                 surf.set_device_scale(sc, sc)
@@ -240,6 +261,7 @@ class Ico(Gtk.DrawingArea):
     def __init__(self, name, size=16, color=(1, 1, 1, 0.95), lw=1.6):
         super().__init__()
         self.name, self.px, self.color, self.lw = name, size, color, lw
+        self.badge = None
         self.set_size_request(size + 2, size + 2)
         self.set_halign(Gtk.Align.CENTER)
         self.set_valign(Gtk.Align.CENTER)
@@ -260,9 +282,27 @@ class Ico(Gtk.DrawingArea):
             ic.battery(cr, a.width / 2, a.height / 2, self.px, self.color, getattr(self, "pct", 0.74), getattr(self, "charging", False))
         elif self.name == "sparkle_logo":
             ic.sparkle_logo(cr, a.width / 2, a.height / 2, self.px, self.color)
+        elif self.badge and self.name == "wifi":
+            self._draw_badged(cr, a.width / 2, a.height / 2)
         else:
             ic.icon(cr, self.name, a.width / 2, a.height / 2, self.px, self.color, self.lw)
         return False
+
+    def _draw_badged(self, cr, cx, cy):
+        bx, by = cx + self.px * 0.32, cy - self.px * 0.26
+        cr.push_group()
+        ic.icon(cr, self.name, cx, cy, self.px, self.color, self.lw)
+        cr.set_operator(cairo.OPERATOR_CLEAR)
+        cr.arc(bx, by, self.px * 0.32, 0, 2 * math.pi); cr.fill()
+        cr.set_operator(cairo.OPERATOR_OVER)
+        cr.select_font_face("sans-serif", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+        cr.set_font_size(self.px * 0.58)
+        ext = cr.text_extents(self.badge)
+        cr.set_source_rgba(*self.color)
+        cr.move_to(bx - ext.x_bearing - ext.width / 2, by - ext.y_bearing - ext.height / 2)
+        cr.show_text(self.badge)
+        cr.pop_group_to_source()
+        cr.paint()
 
 
 def icon_button(name, size=16, tip=None, cb=None, css=None, color=(1, 1, 1, 0.95), pad=6):
@@ -301,7 +341,7 @@ class Ring(Gtk.DrawingArea):
         cr.new_path(); cr.set_source_rgba(1, 1, 1, 0.20); cr.arc(cx, cy, r, 0, 2 * math.pi); cr.stroke()
         if self.frac > 0.005:
             cr.new_path()
-            cr.set_source(gfx.lin(cx - r, cy - r, cx + r, cy + r, [(0, (1, 1, 1, 0.97)), (1, (1.0, 0.55, 0.85, 1))]))
+            cr.set_source(gfx.lin(cx - r, cy - r, cx + r, cy + r, [(0, (1, 1, 1, 0.97)), (1, accent.rgb((1.0, 0.55, 0.85, 1)))]))
             cr.arc(cx, cy, r, -math.pi / 2, -math.pi / 2 + 2 * math.pi * self.frac)
             cr.stroke()
         gfx.text(cr, self.label, cx, cy + 0.5, 12.5, (1, 1, 1, 1), 500, "c")
@@ -376,6 +416,42 @@ def label(text="", css=None, xalign=0.0, ellipsize=True, width_chars=None):
     if width_chars:
         l.set_max_width_chars(width_chars)
     return l
+
+
+class Clamp(Gtk.Bin):
+    def __init__(self, child, max_width, center=False):
+        super().__init__()
+        self.max_width, self.center = max_width, center
+        self.add(child)
+
+    def _width(self, available):
+        return max(self.get_child().get_preferred_width()[0], min(available, self.max_width))
+
+    def do_get_request_mode(self):
+        return Gtk.SizeRequestMode.HEIGHT_FOR_WIDTH
+
+    def do_get_preferred_width(self):
+        minimum, natural = self.get_child().get_preferred_width()
+        return minimum, max(minimum, min(natural, self.max_width))
+
+    def do_get_preferred_height(self):
+        return self.get_child().get_preferred_height()
+
+    def do_get_preferred_height_for_width(self, width):
+        return self.get_child().get_preferred_height_for_width(self._width(width))
+
+    def do_size_allocate(self, allocation):
+        self.set_allocation(allocation)
+        r = Gdk.Rectangle()
+        r.x, r.y, r.width, r.height = allocation.x, allocation.y, self._width(allocation.width), allocation.height
+        if self.center:
+            r.x += max(0, (allocation.width - r.width) // 2)
+        self.get_child().size_allocate(r)
+
+
+def flyout_head(box, head):
+    head.set_size_request(-1, 30)
+    box.pack_start(head, False, False, 0)
 
 
 def search_overlay(entry, color=(1, 1, 1, 0.85)):
@@ -542,7 +618,7 @@ class MonthGrid(Gtk.DrawingArea):
             elif d == self.hover:
                 cr.arc(cx, cy, rad, 0, 6.2832); cr.set_source_rgba(*(ink[:3] + (0.14,))); cr.fill()
             if d == self.sel and d != today:
-                cr.arc(cx, cy, rad - 0.5, 0, 6.2832); cr.set_source_rgba(1.0, 0.56, 0.82, 0.95); cr.set_line_width(1.6); cr.stroke()
+                cr.arc(cx, cy, rad - 0.5, 0, 6.2832); cr.set_source_rgba(*accent.rgb((1.0, 0.56, 0.82, 0.95))); cr.set_line_width(1.6); cr.stroke()
             put(str(d.day), cx, cy, 10, col, bold)
         return False
 

@@ -2,7 +2,7 @@
 default and constraints. SparkSettings generates its controls and search from this; shell/WM/apps read values via get()."""
 import os
 
-from . import config
+from . import config, lang
 
 
 def S(id, title, desc, typ, default, **c):
@@ -13,6 +13,12 @@ def S(id, title, desc, typ, default, **c):
 
 YN = lambda *a, **k: S(*a, **k)
 SETTINGS = [
+    # --- Language
+    S("general.language", "Language", "The language of glitterDE's menus and settings. Windows that are already open change when you reopen them.", "choice", lang.DEFAULT,
+      choices=lang.choices(), page="Language"),
+    # --- Keyboard
+    S("input.layouts", "Keyboard layouts", "Layouts to switch between with Super+Space.", "string", "", page="Keyboard", internal=True),
+    S("input.layout", "Current layout", "The layout in use.", "string", "", page="Keyboard", internal=True),
     # --- Appearance
     S("appearance.color_scheme", "Colour scheme", "Light or dark windows, menus and launcher. Automatic follows the theme.", "choice", "auto",
       choices=[("auto", "Automatic"), ("light", "Light"), ("dark", "Dark")], page="Theme"),
@@ -33,6 +39,7 @@ SETTINGS = [
     S("window.shadow", "Window shadows", "Soft shadows under windows (needs the compositor).", "bool", True, page="Windows"),
     S("window.edge_margin", "Screen edge gap", "Minimum gap between windows and the panel / screen edge.", "int", 6, min=0, max=24, page="Windows"),
     S("window.focus_follows_mouse", "Focus follows mouse", "Focus the window under the pointer without clicking.", "bool", False, page="Windows"),
+    S("workspaces.icons", "Workspace icons", "Icons chosen by right-clicking the workspace selector.", "string", "", page="Windows", internal=True),
     S("workspaces.count", "Number of workspaces", "How many workspaces exist (1-8).", "int", 4, min=1, max=8, page="Windows"),
     # --- Panel
     S("panel.height", "Panel height", "Height of the top panel in pixels.", "int", 38, min=30, max=52, page="Panel"),
@@ -84,7 +91,7 @@ SETTINGS = [
     S("desktop.icon_size", "Desktop icon size", "Size of icons for files on the desktop.", "choice", "medium", choices=[("small", "Small"), ("medium", "Medium"), ("large", "Large")], page="Desktop icons"),
     S("desktop.sort", "Sort desktop icons", "Order of icons from your Desktop folder.", "choice", "name", choices=[("name", "Name"), ("type", "Type"), ("modified", "Last modified")], page="Desktop icons"),
     S("desktop.show_hidden", "Show hidden files", "Include dot-files from your Desktop folder.", "bool", False, page="Desktop icons"),
-    S("desktop.show_workspaces", "Show workspace selector", "The workspace pill in the corner of the desktop (logo, numbered workspaces, +). Workspaces still exist when it is hidden; use Ctrl+Alt+arrows or the window menu.", "bool", True, page="Desktop icons"),
+    S("desktop.show_workspaces", "Show workspace selector", "The workspace pill in the corner of the desktop (workspaces, +). Workspaces still exist when it is hidden; use Ctrl+Alt+arrows or the window menu.", "bool", True, page="Desktop icons"),
     S("desktop.show_home", "Show Home on the desktop", "A shortcut to your home folder.", "bool", False, page="Desktop icons"),
     S("desktop.show_trash", "Show Trash on the desktop", "A shortcut to the trash.", "bool", False, page="Desktop icons"),
     S("desktop.wallpaper_fit", "Wallpaper fit", "How the wallpaper is fitted to the screen.", "choice", "cover", choices=[("cover", "Fill (crop)"), ("fit", "Fit (letterbox)"), ("center", "Centre"), ("stretch", "Stretch")], page="Wallpaper"),

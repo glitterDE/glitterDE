@@ -20,7 +20,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
 
-from . import appkit, config, gfx, scheme
+from . import accent, appkit, config, gfx, scheme
 from . import sysinfo as si
 from .menus import GlassConfirm, GlassMenu
 from .widgets import Ico, icon_button, label, search_overlay
@@ -331,7 +331,7 @@ class SparkMonitor(appkit.GlassWindow):
         ink = ink3()
         rgba = lambda a: "rgba(%d,%d,%d,%.2f)" % (ink[0] * 255, ink[1] * 255, ink[2] * 255, a)
         p = Gtk.CssProvider()
-        p.load_from_data(("""
+        accent.load(p, ("""
         treeview.proctree, treeview.proctree.view { background-color: transparent; background-image: none; }
         treeview.proctree header button { font-weight: 600; font-size: 11px; padding: 7px 8px; }
         treeview.proctree:hover { background-color: transparent; }
